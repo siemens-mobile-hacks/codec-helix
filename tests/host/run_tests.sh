@@ -8,6 +8,7 @@
 #   AUDIO_TOOLS_DIR=/path/arduino-audio-tools  also syntax-checks the wrapper
 #
 # Needs: g++, gcc, ffmpeg (with the built-in aac and libmp3lame), python3 + numpy.
+# Optional: libfdk-aac (pkg-config fdk-aac) for the HE-AAC inputs.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$here/../../src" && pwd)
@@ -40,6 +41,11 @@ g++ $CXXFLAGS -c "$src/utils/helix_memory.cpp" -o "$work/mem.o" || exit 1
 g++ $CXXFLAGS "$here/decode_file.cpp" "$work"/aac/*.o "$work/mem.o" "$work"/mp3/*.o -o "$work/decode_file" || { echo "build failed: decode_file"; exit 1; }
 g++ $CXXFLAGS "$here/offset_check.cpp" "$work"/aac/*.o "$work/mem.o" -o "$work/offset_check" || exit 1
 g++ $CXXFLAGS "$here/stall_random.cpp" "$work"/aac/*.o "$work/mem.o" -o "$work/stall_random" || exit 1
+# ffmpeg encodes AAC-LC only: the HE-AAC inputs come from libfdk-aac
+he_aac=""
+if pkg-config --exists fdk-aac 2>/dev/null; then
+  gcc -O2 "$here/he_aac_encode.c" $(pkg-config --cflags --libs fdk-aac) -o "$work/he_aac_encode" && he_aac="$work/he_aac_encode"
+fi
 echo "built decoders from $src"
 
 # ---- inputs --------------------------------------------------------------
@@ -99,6 +105,23 @@ python3 -I "$here/compare_pcm.py" "$work/aac256_ref.pcm" "$work/acc_1024.pcm" 2 
 python3 -I "$here/compare_pcm.py" "$work/mp3_320_ref.pcm" "$work/mp3.pcm" 2 60 --rate 32000 >/dev/null \
   && ok "MP3 320k decodes correctly vs ffmpeg (worst block >= 60 dB)" || bad "MP3 320k decodes correctly vs ffmpeg (worst block >= 60 dB)"
 "$work/decode_file" mp3 1024 "$work/garbage.bin" "$work/g_mp3.pcm" >/dev/null && ok "MP3 pure garbage never stalls write()" || bad "MP3 pure garbage never stalls write()"
+
+# HE-AAC against ffmpeg: SBR doubles the core rate (44100 Hz output from a 22050 Hz core), the input has different
+# channels; HE-AAC v2 codes them as mono plus parametric stereo, so without PS support both channels are the same
+if [ -n "$he_aac" ]; then
+  ffmpeg -v error -y -f lavfi -i "aevalsrc=exprs='0.4*(random(0)-0.5)*exp(-mod(t\,0.25)*12)+0.15*sin(2*PI*220*t)+0.1*sin(2*PI*330*t)+0.05*sin(2*PI*(5000+3000*sin(t))*t)|0.4*(random(1)-0.5)*exp(-mod(t+0.125\,0.25)*12)+0.15*sin(2*PI*277*t)+0.08*sin(2*PI*440*t)+0.05*sin(2*PI*(7000+3000*sin(1.3*t))*t)':s=44100:d=20" \
+    -f s16le "$work/he_in.pcm"
+  "$he_aac" v1 44100 48000 "$work/he_in.pcm" "$work/he1.aac"
+  ffmpeg -v error -y -i "$work/he1.aac" -f s16le -ac 2 -ar 44100 "$work/he1_ref.pcm"
+  "$work/decode_file" aac 1024 "$work/he1.aac" "$work/he1.pcm" >/dev/null
+  for c in 0 1; do
+    python3 -I "$here/compare_pcm.py" "$work/he1_ref.pcm" "$work/he1.pcm" 2 70 --channel $c >/dev/null \
+      && ok "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
+      || bad "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
+  done
+else
+  note "HE-AAC not checked (needs libfdk-aac)"
+fi
 
 # end of stream: flush() decodes the last frame (it appends an end marker)
 ref_n=$(stat -c %s "$work/ref_whole.pcm"); s_n=$(stat -c %s "$work/s_1024.pcm")
