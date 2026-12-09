@@ -42,6 +42,8 @@ for f in "$src"/libhelix-aac/*.c; do gcc $CFLAGS -I"$src" -I"$src/libhelix-aac" 
 for f in "$src"/libhelix-mp3/*.c; do gcc $CFLAGS -I"$src" -I"$src/libhelix-mp3" -c "$f" -o "$work/mp3/$(basename "$f" .c).o" || { echo "build failed: $f"; exit 1; }; done
 g++ $CXXFLAGS -c "$src/utils/helix_memory.cpp" -o "$work/mem.o" || exit 1
 g++ $CXXFLAGS "$here/decode_file.cpp" "$work"/aac/*.o "$work/mem.o" "$work"/mp3/*.o -o "$work/decode_file" || { echo "build failed: decode_file"; exit 1; }
+gcc $CFLAGS -I"$src/libhelix-mp3" -c "$here/mp3_mono.c" -o "$work/mp3_mono.o" || exit 1
+g++ $CXXFLAGS "$work/mp3_mono.o" "$work"/mp3/*.o "$work/mem.o" -o "$work/mp3_mono" || { echo "build failed: mp3_mono"; exit 1; }
 g++ $CXXFLAGS "$here/offset_check.cpp" "$work"/aac/*.o "$work/mem.o" -o "$work/offset_check" || exit 1
 g++ $CXXFLAGS "$here/stall_random.cpp" "$work"/aac/*.o "$work/mem.o" -o "$work/stall_random" || exit 1
 # ffmpeg encodes AAC-LC only: the HE-AAC inputs come from libfdk-aac
@@ -107,6 +109,12 @@ python3 -I "$here/compare_pcm.py" "$work/aac256_ref.pcm" "$work/acc_1024.pcm" 2 
 "$work/decode_file" mp3 1024 "$work/mp3_320.mp3" "$work/mp3.pcm" >/dev/null
 python3 -I "$here/compare_pcm.py" "$work/mp3_320_ref.pcm" "$work/mp3.pcm" 2 60 --rate 32000 >/dev/null \
   && ok "MP3 320k decodes correctly vs ffmpeg (worst block >= 60 dB)" || bad "MP3 320k decodes correctly vs ffmpeg (worst block >= 60 dB)"
+# stereo decoded into mono: against the mean of ffmpeg's two channels
+python3 -I -c "import numpy as np, sys; s = np.fromfile(sys.argv[1], '<i2').astype(np.int32).reshape(-1, 2); ((s[:, 0] + s[:, 1]) // 2).astype('<i2').tofile(sys.argv[2])" \
+  "$work/mp3_320_ref.pcm" "$work/mp3_320_mono_ref.pcm"
+"$work/mp3_mono" "$work/mp3_320.mp3" "$work/mp3_mono.pcm" \
+  && python3 -I "$here/compare_pcm.py" "$work/mp3_320_mono_ref.pcm" "$work/mp3_mono.pcm" 1 60 --rate 32000 >/dev/null \
+  && ok "MP3 downmix to mono matches ffmpeg (L + R) / 2 (worst block >= 60 dB)" || bad "MP3 downmix to mono matches ffmpeg (L + R) / 2 (worst block >= 60 dB)"
 "$work/decode_file" mp3 1024 "$work/garbage.bin" "$work/g_mp3.pcm" >/dev/null && ok "MP3 pure garbage never stalls write()" || bad "MP3 pure garbage never stalls write()"
 
 # HE-AAC against ffmpeg: SBR doubles the core rate (44100 Hz output from a 22050 Hz core), the input has different

@@ -70,7 +70,20 @@ int Subband(MP3DecInfo *mp3DecInfo, short *pcmBuf)
 	mi = (IMDCTInfo *)(mp3DecInfo->IMDCTInfoPS);
 	sbi = (SubbandInfo*)(mp3DecInfo->SubbandInfoPS);
 
-	if (mp3DecInfo->nChans == 2) {
+	if (mp3DecInfo->nChans == 2 && mp3DecInfo->downmix) {
+		/* stereo to mono: FDCT32 and the polyphase filter are linear, so synthesise (L + R) / 2 once */
+		int i, gb = MIN(mi->gb[0], mi->gb[1]);
+		for (b = 0; b < BLOCK_SIZE; b++) {
+			int *l = mi->outBuf[0][b];
+			const int *r = mi->outBuf[1][b];
+			for (i = 0; i < NBANDS; i++)
+				l[i] = (l[i] >> 1) + (r[i] >> 1);
+			FDCT32(l, sbi->vbuf + 0*32, sbi->vindex, (b & 0x01), gb);
+			PolyphaseMono(pcmBuf, sbi->vbuf + sbi->vindex + VBUF_LENGTH * (b & 0x01), polyCoef);
+			sbi->vindex = (sbi->vindex - (b & 0x01)) & 7;
+			pcmBuf += NBANDS;
+		}
+	} else if (mp3DecInfo->nChans == 2) {
 		/* stereo */
 		for (b = 0; b < BLOCK_SIZE; b++) {
 			FDCT32(mi->outBuf[0][b], sbi->vbuf + 0*32, sbi->vindex, (b & 0x01), mi->gb[0]);

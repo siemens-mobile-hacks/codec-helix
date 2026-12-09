@@ -81,6 +81,7 @@ typedef struct _MP3DecInfo {
 	/* user-accessible info */
 	int bitrate;
 	int nChans;
+	int downmix;			/* decode stereo into mono (output channels = 1) */
 	int samprate;
 	int nGrans;				/* granules per frame */
 	int nGranSamps;			/* samples per granule */

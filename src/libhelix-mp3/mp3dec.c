@@ -172,6 +172,21 @@ static int MP3FindFreeSync(unsigned char *buf, unsigned char firstFH[4], int nBy
 	return -1;
 }
 
+/* output channels: a stereo stream decoded with downmix gives mono */
+static int MP3OutChans(MP3DecInfo *mp3DecInfo)
+{
+	return (mp3DecInfo->nChans == 2 && mp3DecInfo->downmix) ? 1 : mp3DecInfo->nChans;
+}
+
+/* decode stereo streams into mono (L + R) / 2: half the synthesis work, for a mono output */
+void MP3SetDownmix(HMP3Decoder hMP3Decoder, int downmix)
+{
+	MP3DecInfo *mp3DecInfo = (MP3DecInfo *)hMP3Decoder;
+
+	if (mp3DecInfo)
+		mp3DecInfo->downmix = downmix;
+}
+
 /**************************************************************************************
  * Function:    MP3GetLastFrameInfo
  *
@@ -201,10 +216,10 @@ void MP3GetLastFrameInfo(HMP3Decoder hMP3Decoder, MP3FrameInfo *mp3FrameInfo)
 		mp3FrameInfo->version = 0;
 	} else {
 		mp3FrameInfo->bitrate = mp3DecInfo->bitrate;
-		mp3FrameInfo->nChans = mp3DecInfo->nChans;
+		mp3FrameInfo->nChans = MP3OutChans(mp3DecInfo);
 		mp3FrameInfo->samprate = mp3DecInfo->samprate;
 		mp3FrameInfo->bitsPerSample = 16;
-		mp3FrameInfo->outputSamps = mp3DecInfo->nChans * (int)samplesPerFrameTab[mp3DecInfo->version][mp3DecInfo->layer - 1];
+		mp3FrameInfo->outputSamps = MP3OutChans(mp3DecInfo) * (int)samplesPerFrameTab[mp3DecInfo->version][mp3DecInfo->layer - 1];
 		mp3FrameInfo->layer = mp3DecInfo->layer;
 		mp3FrameInfo->version = mp3DecInfo->version;
 	}
@@ -258,7 +273,7 @@ static void MP3ClearBadFrame(MP3DecInfo *mp3DecInfo, short *outbuf)
 	if (!mp3DecInfo)
 		return;
 
-	for (i = 0; i < mp3DecInfo->nGrans * mp3DecInfo->nGranSamps * mp3DecInfo->nChans; i++)
+	for (i = 0; i < mp3DecInfo->nGrans * mp3DecInfo->nGranSamps * MP3OutChans(mp3DecInfo); i++)
 		outbuf[i] = 0;
 }
 
@@ -479,7 +494,7 @@ int MP3Decode(HMP3Decoder hMP3Decoder, unsigned char **inbuf, int *bytesLeft, sh
 			time = systime_get();
 		#endif
 		/* subband transform - if stereo, interleaves pcm LRLRLR */
-		if (Subband(mp3DecInfo, outbuf + gr*mp3DecInfo->nGranSamps*mp3DecInfo->nChans) < 0) {
+		if (Subband(mp3DecInfo, outbuf + gr*mp3DecInfo->nGranSamps*MP3OutChans(mp3DecInfo)) < 0) {
 			MP3ClearBadFrame(mp3DecInfo, outbuf);
 			return ERR_MP3_INVALID_SUBBAND;			
 		}
