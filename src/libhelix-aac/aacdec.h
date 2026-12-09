@@ -157,6 +157,7 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 int AACFindSyncWord(unsigned char *buf, int nBytes);
 void AACGetLastFrameInfo(HAACDecoder hAACDecoder, AACFrameInfo *aacFrameInfo);
 void AACSetPSEnable(HAACDecoder hAACDecoder, int enable);
+int AACSetDownmix(HAACDecoder hAACDecoder, int downmix);	/* needs HELIX_FEATURE_AUDIO_CODEC_AAC_SBR */
 int AACSetRawBlockParams(HAACDecoder hAACDecoder, int copyLast, AACFrameInfo *aacFrameInfo);
 int AACFlushCodec(HAACDecoder hAACDecoder);
 

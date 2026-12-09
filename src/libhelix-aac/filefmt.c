@@ -491,6 +491,7 @@ int FlushCodec(AACDecInfo *aacDecInfo)
 	
 	ClearBuffer(psi->overlap, AAC_MAX_NCHANS * AAC_MAX_NSAMPS * sizeof(int));
 	ClearBuffer(psi->prevWinShape, AAC_MAX_NCHANS * sizeof(int));
+	psi->overlapMixed = 0;
 
 	return ERR_AAC_NONE;
 }

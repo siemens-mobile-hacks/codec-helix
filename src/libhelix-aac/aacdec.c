@@ -44,6 +44,7 @@
  **************************************************************************************/
 
 #include "aaccommon.h"
+#include "utils/helix_memory.h"
 #ifdef AAC_ENABLE_PS
 #include "ps.h"
 #endif
@@ -122,6 +123,8 @@ void AACFreeDecoder(HAACDecoder hAACDecoder)
 
 #ifdef AAC_ENABLE_SBR
 	FreeSBR(aacDecInfo);
+	if (aacDecInfo->sbrMixBuf)
+		helix_free(aacDecInfo->sbrMixBuf);
 #endif
 	FreeBuffers(aacDecInfo);
 }
@@ -170,6 +173,29 @@ void AACSetPSEnable(HAACDecoder hAACDecoder, int enable)
 #endif
 }
 
+/* decode stereo elements into mono (L + R) / 2 with one inverse transform, or one SBR synthesis, instead of two;
+ * returns 0, or -1 if the SBR mix buffer cannot be allocated (downmix stays off) */
+int AACSetDownmix(HAACDecoder hAACDecoder, int downmix)
+{
+	AACDecInfo *aacDecInfo = (AACDecInfo *)hAACDecoder;
+
+	if (!aacDecInfo)
+		return -1;
+#ifndef AAC_ENABLE_SBR
+	/* without SBR support the window stage writes 16-bit output directly, in stereo */
+	if (downmix)
+		return -1;
+#else
+	if (downmix && !aacDecInfo->sbrMixBuf) {
+		aacDecInfo->sbrMixBuf = (int *)helix_malloc(SBR_MIX_BUF_INTS * sizeof(int));
+		if (!aacDecInfo->sbrMixBuf)
+			return -1;
+	}
+#endif
+	aacDecInfo->downmix = downmix ? 1 : 0;
+	return 0;
+}
+
 /**************************************************************************************
  * Function:    AACGetLastFrameInfo
  *
@@ -201,7 +227,7 @@ void AACGetLastFrameInfo(HAACDecoder hAACDecoder, AACFrameInfo *aacFrameInfo)
 		aacFrameInfo->pnsUsed =       0;
 	} else {
 		aacFrameInfo->bitRate =       aacDecInfo->bitRate;
-		aacFrameInfo->nChans =        aacDecInfo->nChans;
+		aacFrameInfo->nChans =        aacDecInfo->downmixFrame ? 1 : aacDecInfo->nChans;
 #ifdef AAC_ENABLE_PS
 		if (aacDecInfo->psInfoPS && ((PSInfoPS *)aacDecInfo->psInfoPS)->seen && ((PSInfoPS *)aacDecInfo->psInfoPS)->enable &&
 				aacDecInfo->nChans == 1)
@@ -317,7 +343,7 @@ int AACFlushCodec(HAACDecoder hAACDecoder)
 int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, short *outbuf)
 {
 	int err, offset, bitOffset, bitsAvail, frameLen;
-	int ch, baseChan, elementChans;
+	int ch, baseChan, elementChans, mixedChans;
 	unsigned char *inptr;
 	AACDecInfo *aacDecInfo = (AACDecInfo *)hAACDecoder;
 #ifdef AAC_ENABLE_SBR
@@ -400,6 +426,7 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 	/* will be set later if active in this frame */
 	aacDecInfo->tnsUsed = 0;
 	aacDecInfo->pnsUsed = 0;
+	aacDecInfo->downmixFrame = 0;
 
 	bitOffset = 0;
 	baseChan = 0;
@@ -461,12 +488,24 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 			if (TNSFilter(aacDecInfo, ch))
 				return ERR_AAC_TNS;
       PROFILE_END();
-	
+		}
+
+		/* AACSetDownmix: a stereo element (channel pair) comes out mono, maybe with only one inverse transform */
+		mixedChans = elementChans;
+		if (aacDecInfo->currBlockID == AAC_ID_CPE) {
+			aacDecInfo->downmixFrame = aacDecInfo->downmix;
+			if (DownmixSpectra(aacDecInfo))
+				mixedChans = 1;
+		}
+		for (ch = 0; ch < mixedChans; ch++) {
       PROFILE_START("IMDCT");
 			if (IMDCT(aacDecInfo, ch, baseChan + ch, outbuf))
 				return ERR_AAC_IMDCT;
       PROFILE_END();
 		}
+		/* SBR found later in the frame starts with the mono core in both channels */
+		if (mixedChans < elementChans)
+			aacDecInfo->rawSampleBuf[1] = aacDecInfo->rawSampleBuf[0];
 
 #ifdef AAC_ENABLE_SBR
 		if (aacDecInfo->sbrEnabled && (aacDecInfo->currBlockID == AAC_ID_FIL || aacDecInfo->currBlockID == AAC_ID_LFE)) {

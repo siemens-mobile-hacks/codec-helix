@@ -497,6 +497,38 @@
 
 #endif	/* !AAC_ENABLE_SBR */
 
+/* AACSetDownmix for a stereo element, after TNS and before IMDCT: with a common window (both channels use the same
+ * window sequence and shape) and no SBR in the stream (sbrEnabled is only known after the element, sbrPresent from
+ * the frames before), channel 0 gets the spectrum (L + R) / 2 and returns 1, IMDCT then runs for
+ * channel 0 only, its overlap holding the mix of both. Otherwise returns 0 and both channels go through IMDCT, the
+ * mixed overlap copied to channel 1 first. The transform is linear, so the mono output equals the mean of the stereo
+ * output, also across the switches. */
+int DownmixSpectra(AACDecInfo *aacDecInfo)
+{
+	PSInfoBase *psi = (PSInfoBase *)aacDecInfo->psInfoBase;
+	int i;
+
+	if (aacDecInfo->downmix && psi->commonWin && !aacDecInfo->sbrPresent) {
+		for (i = 0; i < AAC_MAX_NSAMPS; i++)
+			psi->coef[0][i] = (psi->coef[0][i] >> 1) + (psi->coef[1][i] >> 1);
+		psi->gbCurrent[0] = MIN(psi->gbCurrent[0], psi->gbCurrent[1]);
+		if (!psi->overlapMixed) {
+			for (i = 0; i < AAC_MAX_NSAMPS; i++)
+				psi->overlap[0][i] = (psi->overlap[0][i] >> 1) + (psi->overlap[1][i] >> 1);
+			psi->overlapMixed = 1;
+		}
+		return 1;
+	}
+
+	if (psi->overlapMixed) {
+		for (i = 0; i < AAC_MAX_NSAMPS; i++)
+			psi->overlap[1][i] = psi->overlap[0][i];
+		psi->prevWinShape[1] = psi->prevWinShape[0];
+		psi->overlapMixed = 0;
+	}
+	return 0;
+}
+
 /**************************************************************************************
  * Function:    IMDCT
  *
@@ -557,7 +589,16 @@ int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 	else if (icsInfo->winSequence == 3)
 		DecWindowOverlapLongStopNoClip(psi->coef[ch], psi->overlap[chOut], psi->sbrWorkBuf[ch], icsInfo->winShape, psi->prevWinShape[chOut]);
 
-	if (!aacDecInfo->sbrEnabled) {
+	if (!aacDecInfo->sbrEnabled && aacDecInfo->downmix && aacDecInfo->currBlockID == AAC_ID_CPE) {
+		/* mono output: a mixed frame has channel 0 only, otherwise channel 1 writes the mean of both */
+		if (psi->overlapMixed) {
+			for (i = 0; i < AAC_MAX_NSAMPS; i++)
+				outbuf[i - chOut] = CLIPTOSHORT((psi->sbrWorkBuf[0][i] + RND_VAL) >> FBITS_OUT_IMDCT);
+		} else if (ch == 1) {
+			for (i = 0; i < AAC_MAX_NSAMPS; i++)
+				outbuf[i - chOut] = CLIPTOSHORT(((psi->sbrWorkBuf[0][i] >> 1) + (psi->sbrWorkBuf[1][i] >> 1) + RND_VAL) >> FBITS_OUT_IMDCT);
+		}
+	} else if (!aacDecInfo->sbrEnabled) {
 		for (i = 0; i < AAC_MAX_NSAMPS; i++) {
 			*outbuf = CLIPTOSHORT((psi->sbrWorkBuf[ch][i] + RND_VAL) >> FBITS_OUT_IMDCT);
 			outbuf += aacDecInfo->nChans;

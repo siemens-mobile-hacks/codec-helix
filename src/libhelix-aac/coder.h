@@ -311,6 +311,7 @@ typedef struct _PSInfoBase {
     /* state information which must be saved for each element and used in next frame */
     int                   overlap[AAC_MAX_NCHANS][AAC_MAX_NSAMPS];
     int                   prevWinShape[AAC_MAX_NCHANS];
+    int                   overlapMixed;	/* downmix: overlap[0] holds (L + R) / 2, overlap[1] is unused */
 
 } PSInfoBase;
 

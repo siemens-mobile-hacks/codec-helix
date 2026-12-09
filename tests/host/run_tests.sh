@@ -21,6 +21,8 @@ pass=0; fail=0; known=0
 ok()   { echo "PASS  $1"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $1"; fail=$((fail+1)); }
 note() { echo "KNOWN $1"; known=$((known+1)); }
+# mean of the two channels of a stereo reference
+mono_ref() { python3 -I -c "import numpy as np, sys; s = np.fromfile(sys.argv[1], '<i2').astype(np.int32).reshape(-1, 2); ((s[:, 0] + s[:, 1]) // 2).astype('<i2').tofile(sys.argv[2])" "$1" "$2"; }
 
 CFLAGS="-O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 ${EXTRA_CFLAGS:-}"
 CXXFLAGS="-std=gnu++17 -O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 ${EXTRA_CFLAGS:-} -include $here/host_stubs.h -include algorithm -I$src"
@@ -42,6 +44,8 @@ for f in "$src"/libhelix-aac/*.c; do gcc $CFLAGS -I"$src" -I"$src/libhelix-aac" 
 for f in "$src"/libhelix-mp3/*.c; do gcc $CFLAGS -I"$src" -I"$src/libhelix-mp3" -c "$f" -o "$work/mp3/$(basename "$f" .c).o" || { echo "build failed: $f"; exit 1; }; done
 g++ $CXXFLAGS -c "$src/utils/helix_memory.cpp" -o "$work/mem.o" || exit 1
 g++ $CXXFLAGS "$here/decode_file.cpp" "$work"/aac/*.o "$work/mem.o" "$work"/mp3/*.o -o "$work/decode_file" || { echo "build failed: decode_file"; exit 1; }
+gcc $CFLAGS -I"$src" -I"$src/libhelix-aac" -c "$here/aac_mono.c" -o "$work/aac_mono.o" || exit 1
+g++ $CXXFLAGS "$work/aac_mono.o" "$work"/aac/*.o "$work/mem.o" -o "$work/aac_mono" || { echo "build failed: aac_mono"; exit 1; }
 gcc $CFLAGS -I"$src/libhelix-mp3" -c "$here/mp3_mono.c" -o "$work/mp3_mono.o" || exit 1
 g++ $CXXFLAGS "$work/mp3_mono.o" "$work"/mp3/*.o "$work/mem.o" -o "$work/mp3_mono" || { echo "build failed: mp3_mono"; exit 1; }
 g++ $CXXFLAGS "$here/offset_check.cpp" "$work"/aac/*.o "$work/mem.o" -o "$work/offset_check" || exit 1
@@ -105,13 +109,23 @@ done
 python3 -I "$here/compare_pcm.py" "$work/aac256_ref.pcm" "$work/acc_1024.pcm" 2 40 >/dev/null \
   && ok "AAC 256k decodes correctly vs ffmpeg (worst block >= 40 dB)" || bad "AAC 256k decodes correctly vs ffmpeg (worst block >= 40 dB)"
 
+# stereo decoded into mono, also switched every 7 frames (exact across the switches): against ffmpeg's (L + R) / 2;
+# the issue #44 signal has different channels
+ffmpeg -v error -y -i "$work/issue44.aac" -f s16le -ac 2 -ar 44100 "$work/issue44_ref.pcm"
+mono_ref "$work/issue44_ref.pcm" "$work/issue44_mono_ref.pcm"
+for period in "" 7; do
+  "$work/aac_mono" "$work/issue44.aac" "$work/aac_mono$period.pcm" $period \
+    && python3 -I "$here/compare_pcm.py" "$work/issue44_mono_ref.pcm" "$work/aac_mono$period.pcm" 1 70 >/dev/null \
+    && ok "AAC downmix to mono${period:+ switched every $period frames} matches ffmpeg (L + R) / 2 (worst block >= 70 dB)" \
+    || bad "AAC downmix to mono${period:+ switched every $period frames} matches ffmpeg (L + R) / 2 (worst block >= 70 dB)"
+done
+
 # MP3 against ffmpeg and garbage
 "$work/decode_file" mp3 1024 "$work/mp3_320.mp3" "$work/mp3.pcm" >/dev/null
 python3 -I "$here/compare_pcm.py" "$work/mp3_320_ref.pcm" "$work/mp3.pcm" 2 60 --rate 32000 >/dev/null \
   && ok "MP3 320k decodes correctly vs ffmpeg (worst block >= 60 dB)" || bad "MP3 320k decodes correctly vs ffmpeg (worst block >= 60 dB)"
 # stereo decoded into mono: against the mean of ffmpeg's two channels
-python3 -I -c "import numpy as np, sys; s = np.fromfile(sys.argv[1], '<i2').astype(np.int32).reshape(-1, 2); ((s[:, 0] + s[:, 1]) // 2).astype('<i2').tofile(sys.argv[2])" \
-  "$work/mp3_320_ref.pcm" "$work/mp3_320_mono_ref.pcm"
+mono_ref "$work/mp3_320_ref.pcm" "$work/mp3_320_mono_ref.pcm"
 "$work/mp3_mono" "$work/mp3_320.mp3" "$work/mp3_mono.pcm" \
   && python3 -I "$here/compare_pcm.py" "$work/mp3_320_mono_ref.pcm" "$work/mp3_mono.pcm" 1 60 --rate 32000 >/dev/null \
   && ok "MP3 downmix to mono matches ffmpeg (L + R) / 2 (worst block >= 60 dB)" || bad "MP3 downmix to mono matches ffmpeg (L + R) / 2 (worst block >= 60 dB)"
@@ -129,6 +143,13 @@ if [ -n "$he_aac" ]; then
     python3 -I "$here/compare_pcm.py" "$work/he1_ref.pcm" "$work/he1.pcm" 2 70 --channel $c >/dev/null \
       && ok "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
       || bad "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
+  done
+  mono_ref "$work/he1_ref.pcm" "$work/he1_mono_ref.pcm"
+  for period in "" 7; do
+    "$work/aac_mono" "$work/he1.aac" "$work/he1_mono$period.pcm" $period \
+      && python3 -I "$here/compare_pcm.py" "$work/he1_mono_ref.pcm" "$work/he1_mono$period.pcm" 1 70 >/dev/null \
+      && ok "HE-AAC v1 downmix to mono${period:+ switched every $period frames} matches ffmpeg (L + R) / 2 (worst block >= 70 dB)" \
+      || bad "HE-AAC v1 downmix to mono${period:+ switched every $period frames} matches ffmpeg (L + R) / 2 (worst block >= 70 dB)"
   done
   case " ${EXTRA_CFLAGS:-} " in
     *" -DHELIX_FEATURE_AUDIO_CODEC_AAC_PS "*)

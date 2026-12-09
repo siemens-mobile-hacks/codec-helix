@@ -55,6 +55,9 @@
 #if defined(HELIX_FEATURE_AUDIO_CODEC_AAC_SBR)
 #  define AAC_ENABLE_SBR
 #endif //  HELIX_FEATURE_AUDIO_CODEC_AAC_SBR.
+#ifdef AAC_ENABLE_SBR
+#  define SBR_MIX_BUF_INTS	(32 * 64 * 2)	/* AACSetDownmix: one frame of complex QMF samples, 32 slots x 64 bands */
+#endif
 #if defined(HELIX_FEATURE_AUDIO_CODEC_AAC_PS) && defined(AAC_ENABLE_SBR)
 #  define AAC_ENABLE_PS
 #endif
@@ -140,6 +143,9 @@ typedef struct _AACDecInfo {
 #ifdef AAC_ENABLE_PS
 	void *psInfoPS;		/* parametric stereo decoding */
 #endif
+#ifdef AAC_ENABLE_SBR
+	int *sbrMixBuf;		/* AACSetDownmix: both SBR channels summed before one synthesis QMF */
+#endif
 	
 	/* raw decoded data, before rounding to 16-bit PCM (for postprocessing such as SBR) */
 	void *rawSampleBuf[AAC_MAX_NCHANS];
@@ -161,6 +167,9 @@ typedef struct _AACDecInfo {
 	/* user-accessible info */
 	int bitRate;
 	int nChans;
+	int downmix;			/* AACSetDownmix: stereo elements decoded into mono output */
+	int downmixFrame;		/* the last frame had a stereo element decoded into mono */
+	int sbrPresent;			/* SBR seen in the stream: unlike sbrEnabled, not reset by every frame header */
 	int sampRate;
 	int profile;
 	int format;
@@ -193,6 +202,7 @@ int DeinterleaveShortBlocks(AACDecInfo *aacDecInfo, int ch);
 int PNS(AACDecInfo *aacDecInfo, int ch);
 int TNSFilter(AACDecInfo *aacDecInfo, int ch);
 int IMDCT(AACDecInfo *aacDecInfo, int ch, int chBase, short *outbuf);
+int DownmixSpectra(AACDecInfo *aacDecInfo);
 
 /* SBR specific functions */
 int InitSBR(AACDecInfo *aacDecInfo);

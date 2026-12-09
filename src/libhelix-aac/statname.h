@@ -81,6 +81,7 @@
 #define PNS						STATNAME(PNS)
 #define TNSFilter				STATNAME(TNSFilter)
 #define IMDCT					STATNAME(IMDCT)
+#define DownmixSpectra			STATNAME(DownmixSpectra)
 
 #define InitSBR					STATNAME(InitSBR)
 #define DecodeSBRBitstream		STATNAME(DecodeSBRBitstream)

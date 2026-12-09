@@ -291,6 +291,44 @@ static void SynthesizeSlot(AACDecInfo *aacDecInfo, PSInfoSBR *psi, int psApply, 
 	QMFSynthesis(psi->XBuf[l + HF_ADJ][0], psi->delayQMFS[chIdx], &(psi->delayIdxQMFS[chIdx]), qmfsBands, outptr, outStride);
 }
 
+/* AACSetDownmix: the synthesis QMF of a channel pair switches between two channels and one for the mix; the
+ * transform is linear, so the delay line of the mix is the mean of both, and both continue from the mix */
+static void SwitchSynthesisMix(PSInfoSBR *psi, int chBase, int mixed)
+{
+	int k;
+
+	if (mixed) {
+		for (k = 0; k < DELAY_SAMPS_QMFS; k++)
+			psi->delayQMFS[chBase][k] = (psi->delayQMFS[chBase][k] >> 1) + (psi->delayQMFS[chBase + 1][k] >> 1);
+	} else {
+		for (k = 0; k < DELAY_SAMPS_QMFS; k++)
+			psi->delayQMFS[chBase + 1][k] = psi->delayQMFS[chBase][k];
+		psi->delayIdxQMFS[chBase + 1] = psi->delayIdxQMFS[chBase];
+	}
+	psi->synthMixed = mixed;
+}
+
+/* AACSetDownmix, time slot l of a channel pair: the first channel stores (L / 2) in mix, zero above its bands; the
+ * second adds (R / 2) and synthesises the mix once, mono, with the delay line of the first channel */
+static void MixSlot(PSInfoSBR *psi, int *mix, int *mixBands, int chBase, int ch, int l, int qmfsBands, short *outptr)
+{
+	const int *x = psi->XBuf[l + HF_ADJ][0];
+	int *m = mix + l*128;
+	int k;
+
+	if (ch == 0) {
+		for (k = 0; k < 2*qmfsBands; k++)
+			m[k] = x[k] >> 1;
+		for (     ; k < 128; k++)
+			m[k] = 0;
+		mixBands[l] = qmfsBands;
+		return;
+	}
+	for (k = 0; k < 2*qmfsBands; k++)
+		m[k] += x[k] >> 1;
+	QMFSynthesis(m, psi->delayQMFS[chBase], &(psi->delayIdxQMFS[chBase]), MAX(qmfsBands, mixBands[l]), outptr, 1);
+}
+
 /**************************************************************************************
  * Function:    DecodeSBRData
  *
@@ -309,7 +347,8 @@ static void SynthesizeSlot(AACDecInfo *aacDecInfo, PSInfoSBR *psi, int psApply, 
 int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 {
 	int k, l, ch, chBlock, qmfaBands, qmfsBands;
-	int upsampleOnly, gbIdx, gbMask, outStride;
+	int upsampleOnly, gbIdx, gbMask, outStride, mixOut;
+	int mixBands[32];
 	int *inbuf;
 	short *outptr;
 	int psApply = 0;
@@ -359,6 +398,12 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 	}
 
 	outStride = aacDecInfo->nChans;
+	/* AACSetDownmix: mono output of a channel pair, one synthesis QMF */
+	mixOut = chBlock == 2 && aacDecInfo->downmix && aacDecInfo->sbrMixBuf;
+	if (chBlock == 2 && mixOut != psi->synthMixed)
+		SwitchSynthesisMix(psi, chBase, mixOut);
+	if (mixOut)
+		outStride = 1;
 #ifdef AAC_ENABLE_PS
 	/* parametric stereo turns a mono element into stereo output */
 	psOut = ps && ps->seen && ps->enable && chBlock == 1 && chBase == 0 && aacDecInfo->nChans == 1;
@@ -378,7 +423,7 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 		if (aacDecInfo->rawSampleBuf[ch] == 0 || aacDecInfo->rawSampleBytes != 4)
 			return ERR_AAC_SBR_PCM_FORMAT;
 		inbuf = (int *)aacDecInfo->rawSampleBuf[ch];
-		outptr = outbuf + chBase + ch;	/* stride outStride */
+		outptr = outbuf + (mixOut ? chBase : chBase + ch);	/* stride outStride */
 
 		/* restore delay buffers (could use ring buffer or keep in temp buffer for nChans == 1) */
 		for (l = 0; l < HF_GEN; l++) {
@@ -398,15 +443,8 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 			sbrChan->gbMask[gbIdx] |= gbMask;	/* gbIdx = (0 if i < 32), (1 if i >= 32) */
 		}
 
-		if (upsampleOnly) {
-			/* no SBR - just run synthesis QMF to upsample by 2x */
-			qmfsBands = 32;
-			for (l = 0; l < 32; l++) {
-				/* step 4 - synthesis QMF */
-				QMFSynthesis(psi->XBuf[l + HF_ADJ][0], psi->delayQMFS[chBase + ch], &(psi->delayIdxQMFS[chBase + ch]), qmfsBands, outptr, outStride);
-				outptr += 64*outStride;
-			}
-		} else {
+		/* no SBR (upsampleOnly) - just run synthesis QMF to upsample by 2x */
+		if (!upsampleOnly) {
 			/* if previous frame had lower SBR starting freq than current, zero out the synthesized QMF
 			 *   bands so they aren't used as sources for patching
 			 * after patch generation, restore from delay buffer
@@ -447,20 +485,23 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 			}
 #endif
 
-			/* step 4 - synthesis QMF */
-			qmfsBands = sbrFreq->kStartPrev + sbrFreq->numQMFBandsPrev;
-			for (l = 0; l < sbrGrid->envTimeBorder[0]; l++) {
-				/* if new envelope starts mid-frame, use old settings until start of first envelope in this frame */
-				SynthesizeSlot(aacDecInfo, psi, psApply, chBase + ch, l, qmfsBands, outptr, outStride);
-				outptr += 64*outStride;
-			}
+		}
 
-			qmfsBands = sbrFreq->kStart + sbrFreq->numQMFBands;
-			for (     ; l < 32; l++) {
+		/* step 4 - synthesis QMF */
+		for (l = 0; l < 32; l++) {
+			if (upsampleOnly)
+				qmfsBands = 32;
+			else if (l < sbrGrid->envTimeBorder[0])
+				/* if new envelope starts mid-frame, use old settings until start of first envelope in this frame */
+				qmfsBands = sbrFreq->kStartPrev + sbrFreq->numQMFBandsPrev;
+			else
 				/* use new settings for rest of frame (usually the entire frame, unless the first envelope starts mid-frame) */
+				qmfsBands = sbrFreq->kStart + sbrFreq->numQMFBands;
+			if (mixOut)
+				MixSlot(psi, aacDecInfo->sbrMixBuf, mixBands, chBase, ch, l, qmfsBands, outptr);
+			else
 				SynthesizeSlot(aacDecInfo, psi, psApply, chBase + ch, l, qmfsBands, outptr, outStride);
-				outptr += 64*outStride;
-			}
+			outptr += 64*outStride;
 		}
 
 #ifdef AAC_ENABLE_PS
