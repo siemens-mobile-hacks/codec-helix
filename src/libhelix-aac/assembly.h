@@ -333,15 +333,16 @@ static __inline Word64 MADD64(Word64 sum64, int x, int y)
 	return u.w64;
 }
 
-/* toolchain:           ARM gcc
+/* toolchain:           ARM gcc, enabled with -DARM as in libhelix-mp3
  * target architecture: ARM v.4 and above (requires 'M' type processor for 32x32->64 multiplier)
  */
-#elif defined(__GNUC__) && defined(XXXX__arm__)
+#elif defined(__GNUC__) && defined(ARM)
 
 static inline int MULSHIFT32(int x, int y)
 {
     int zlow;
-    asm ("smull %0,%1,%2,%3" : "=&r" (zlow), "=r" (y) : "r" (x), "1" (y) : "cc");
+    /* before ARMv6 smull needs rdhi, rdlo and rm all different: both outputs early-clobber */
+    asm ("smull %0,%1,%2,%3" : "=&r" (zlow), "=&r" (y) : "r" (x), "1" (y) : "cc");
     return y;
 }
 /*
@@ -359,7 +360,13 @@ static inline short CLIPTOSHORT(int x)
 */	
 static inline short CLIPTOSHORT(int x) 
 {
+#if __ARM_ARCH >= 6
 	asm ("ssat %0, #16, %1" : "=r" (x) : "r" (x));
+#else
+	int sign = x >> 31;
+	if (sign != (x >> 15))
+		x = sign ^ ((1 << 15) - 1);
+#endif
 	return x;
 }
 
@@ -389,9 +396,25 @@ clip to [-2^n, 2^n-1], valid range of n = [1, 30]
 
 
 
-#define FASTABS(x) abs(x) //FB
-#define CLZ(x) __builtin_clz(x) //FB
+static inline int FASTABS(int x)
+{
+	int sign = x >> 31;
+	return (x ^ sign) - sign;
+}
 
+#if __ARM_ARCH >= 5
+/* the clz instruction gives 32 for 0, __builtin_clz(0) is undefined */
+static inline int CLZ(int x)
+{
+	int n;
+	asm ("clz %0, %1" : "=r" (n) : "r" (x));
+	return n;
+}
+#else
+#define CLZ(x) __builtin_clz(x) //FB
+#endif
+
+#if __ARM_ARCH >= 6
 //Reverse byte order (16 bit) //FB
 static inline unsigned int REV16( unsigned int value)
 {
@@ -405,6 +428,7 @@ static inline unsigned int REV32( unsigned int value)
 	asm ("rev %0, %1" : "=r" (value) : "r" (value) );
 	return(value);
 }
+#endif
 
 
 typedef long long Word64;
