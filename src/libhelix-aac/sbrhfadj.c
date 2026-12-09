@@ -689,41 +689,45 @@ static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *
 			}
 		}
 
-		/* see 4.6.18.7.6 */
-		XBuf = psi->XBuf[i + HF_ADJ][sbrFreq->kStart];
-		gbMask = 0;
-		for (m = 0; m < sbrFreq->numQMFBands; m++) {
-			if (env == psi->la || env == sbrChan->laPrev) {
-				/* no smoothing filter for gain, and qFilt = 0 (only need to do once) */
-				if (i == iStart) {
+		/* see 4.6.18.7.6: gain and noise level of this slot */
+		if (env == psi->la || env == sbrChan->laPrev) {
+			/* no smoothing filter for gain, and qFilt = 0 (only need to do once) */
+			if (i == iStart) {
+				for (m = 0; m < sbrFreq->numQMFBands; m++) {
 					psi->gFiltLast[m] = sbrChan->gTemp[gainNoiseIndex][m];
 					psi->qFiltLast[m] = 0;
 				}
-			} else if (hSL == 0) {
-				/* no smoothing filter for gain, (only need to do once) */
-				if (i == iStart) {
+			}
+		} else if (hSL == 0) {
+			/* no smoothing filter for gain, (only need to do once) */
+			if (i == iStart) {
+				for (m = 0; m < sbrFreq->numQMFBands; m++) {
 					psi->gFiltLast[m] = sbrChan->gTemp[gainNoiseIndex][m];
 					psi->qFiltLast[m] = sbrChan->qTemp[gainNoiseIndex][m];
 				}
-			} else {
-				/* apply smoothing filter to gain and noise (after MAX_NUM_SMOOTH_COEFS, it's always the same) */
-				if (i - iStart < MAX_NUM_SMOOTH_COEFS) {
-					gFilt = 0;
-					qFilt = 0;
-					idx = gainNoiseIndex;
-					for (j = 0; j < MAX_NUM_SMOOTH_COEFS; j++) {
-						/* sum(abs(hSmoothCoef[j])) for all j < 1.0 */
-						gFilt += MULSHIFT32(sbrChan->gTemp[idx][m], hSmoothCoef[j]);
-						qFilt += MULSHIFT32(sbrChan->qTemp[idx][m], hSmoothCoef[j]);
-						idx--;
-						if (idx < 0)
-							idx += MAX_NUM_SMOOTH_COEFS;
-					}
-					psi->gFiltLast[m] = gFilt << 1;	/* restore to Q(FBITS_GLIM_BOOST) (gain of filter < 1.0, so no overflow) */
-					psi->qFiltLast[m] = qFilt << 1;	/* restore to Q(FBITS_QLIM_BOOST) */
-				}
 			}
+		} else if (i - iStart < MAX_NUM_SMOOTH_COEFS) {
+			/* apply smoothing filter to gain and noise (after MAX_NUM_SMOOTH_COEFS, it's always the same) */
+			for (m = 0; m < sbrFreq->numQMFBands; m++) {
+				gFilt = 0;
+				qFilt = 0;
+				idx = gainNoiseIndex;
+				for (j = 0; j < MAX_NUM_SMOOTH_COEFS; j++) {
+					/* sum(abs(hSmoothCoef[j])) for all j < 1.0 */
+					gFilt += MULSHIFT32(sbrChan->gTemp[idx][m], hSmoothCoef[j]);
+					qFilt += MULSHIFT32(sbrChan->qTemp[idx][m], hSmoothCoef[j]);
+					idx--;
+					if (idx < 0)
+						idx += MAX_NUM_SMOOTH_COEFS;
+				}
+				psi->gFiltLast[m] = gFilt << 1;	/* restore to Q(FBITS_GLIM_BOOST) (gain of filter < 1.0, so no overflow) */
+				psi->qFiltLast[m] = qFilt << 1;	/* restore to Q(FBITS_QLIM_BOOST) */
+			}
+		}
 
+		XBuf = psi->XBuf[i + HF_ADJ][sbrFreq->kStart];
+		gbMask = 0;
+		for (m = 0; m < sbrFreq->numQMFBands; m++) {
 			if (psi->smBoost[m] != 0) {
 				/* add scaled signal and sinusoid, don't add noise (qFilt = 0) */
 				smre = psi->smBoost[m];
