@@ -480,6 +480,44 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
 	}
 }
 
+/* HF generation of one patched subband over n time slots: XBufHi[n] = XBufLo[n] + a0 * XBufLo[n-1] + a1 * XBufLo[n-2]
+ * (complex, Q28 coefficients), rows 64 complex samples apart; returns the guard bit mask of the new samples */
+static int PatchSlots(const int *XBufLo, int *XBufHi, int n, int a0re, int a0im, int a1re, int a1im)
+{
+	int x2re = XBufLo[-2*128 + 0], x2im = XBufLo[-2*128 + 1];
+	int x1re = XBufLo[-128 + 0], x1im = XBufLo[-128 + 1];
+	int gbMask = 0;
+
+	for (; n > 0; n--) {
+		/* a0re/im, a1re/im are Q28 with at least 1 GB,
+		 *   so the summing for AACre/im is fine (1 GB in, plus 1 from MULSHIFT32)
+		 */
+		int ACCre = MULSHIFT32(x2re, a1re) - MULSHIFT32(x2im, a1im);
+		int ACCim = MULSHIFT32(x2re, a1im) + MULSHIFT32(x2im, a1re);
+		x2re = x1re;
+		x2im = x1im;
+
+		ACCre += MULSHIFT32(x1re, a0re) - MULSHIFT32(x1im, a0im);
+		ACCim += MULSHIFT32(x1re, a0im) + MULSHIFT32(x1im, a0re);
+		x1re = XBufLo[0];	/* RE{XBuf[n]} */
+		x1im = XBufLo[1];	/* IM{XBuf[n]} */
+		XBufLo += (64*2);
+
+		/* lost 4 fbits when scaling by a0re/im, a1re/im (Q28) */
+		CLIP_2N_SHIFT30(ACCre, 4);
+		ACCre += x1re;
+		CLIP_2N_SHIFT30(ACCim, 4);
+		ACCim += x1im;
+
+		XBufHi[0] = ACCre;
+		XBufHi[1] = ACCim;
+		XBufHi += (64*2);
+
+		gbMask |= FASTABS(ACCre) | FASTABS(ACCim);
+	}
+	return gbMask;
+}
+
 /**************************************************************************************
  * Function:    GenerateHighFreq
  *
@@ -497,11 +535,9 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
  **************************************************************************************/
 void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRChan *sbrChan, int ch)
 {
-	int band, newBW, c, t, gb, gbMask, gbIdx;
+	int band, newBW, c, t, gb, gbMask;
 	int currPatch, p, x, k, g, i, iStart, iEnd, bw, bwsq;
 	int a0re, a0im, a1re, a1im;
-	int x1re, x1im, x2re, x2im;
-	int ACCre, ACCim;
 	int *XBufLo, *XBufHi;
 	(void) ch;
 
@@ -558,47 +594,13 @@ void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRCha
 				a1re = MULSHIFT32(bwsq, a1re);
 				a1im = MULSHIFT32(bwsq, a1im);
 
-				XBufLo = psi->XBuf[iStart-2][p];
-
-				x2re = XBufLo[0];	/* RE{XBuf[n-2]} */
-				x2im = XBufLo[1];	/* IM{XBuf[n-2]} */
-				XBufLo += (64*2);
-
-				x1re = XBufLo[0];	/* RE{XBuf[n-1]} */
-				x1im = XBufLo[1];	/* IM{XBuf[n-1]} */
-				XBufLo += (64*2);
-
-				for (i = iStart; i < iEnd; i++) {
-					/* a0re/im, a1re/im are Q28 with at least 1 GB, 
-					 *   so the summing for AACre/im is fine (1 GB in, plus 1 from MULSHIFT32) 
-					 */
-					ACCre = MULSHIFT32(x2re, a1re) - MULSHIFT32(x2im, a1im);
-					ACCim = MULSHIFT32(x2re, a1im) + MULSHIFT32(x2im, a1re);
-					x2re = x1re;
-					x2im = x1im;
-					
-					ACCre += MULSHIFT32(x1re, a0re) - MULSHIFT32(x1im, a0im);
-					ACCim += MULSHIFT32(x1re, a0im) + MULSHIFT32(x1im, a0re);
-					x1re = XBufLo[0];	/* RE{XBuf[n]} */
-					x1im = XBufLo[1];	/* IM{XBuf[n]} */
-					XBufLo += (64*2);
-
-					/* lost 4 fbits when scaling by a0re/im, a1re/im (Q28) */
-					CLIP_2N_SHIFT30(ACCre, 4);
-					ACCre += x1re;
-					CLIP_2N_SHIFT30(ACCim, 4);
-					ACCim += x1im;
-
-					XBufHi[0] = ACCre;
-					XBufHi[1] = ACCim;
-					XBufHi += (64*2);
-
-					/* update guard bit masks */
-					gbMask  = FASTABS(ACCre);
-					gbMask |= FASTABS(ACCim);
-					gbIdx = (i >> 5) & 0x01;	/* 0 if i < 32, 1 if i >= 32 */
-					sbrChan->gbMask[gbIdx] |= gbMask;
-				}
+				/* the guard bit masks of slots before and from 32 are kept apart */
+				i = MIN(iEnd, 32);
+				if (iStart < i)
+					sbrChan->gbMask[0] |= PatchSlots(psi->XBuf[iStart][p], XBufHi, i - iStart, a0re, a0im, a1re, a1im);
+				i = MAX(iStart, 32);
+				if (i < iEnd)
+					sbrChan->gbMask[1] |= PatchSlots(psi->XBuf[i][p], psi->XBuf[i][k], iEnd - i, a0re, a0im, a1re, a1im);
 			} else {
 				XBufLo = (int *)psi->XBuf[iStart][p];
 				for (i = iStart; i < iEnd; i++) {

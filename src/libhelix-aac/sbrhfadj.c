@@ -626,6 +626,49 @@ static const int hSmoothCoef[MAX_NUM_SMOOTH_COEFS] PROGMEM = {
 	0x2aaaaaab, 0x2697a512, 0x1becfa68, 0x0ebdb043, 0x04130598, 
 };
 
+/* 4.6.18.7.6, one time slot: XBuf = gain * XBuf + noise or sinusoid for the bands from kStart; returns the guard bit
+ * mask of the new samples */
+static int ApplyGainSlot(PSInfoSBR *psi, int *XBuf, int numQMFBands, int kStart, int sinIndex, int *noiseTabIndexPtr)
+{
+	/* sinIndex:  [0] xre += sm   [1] xim += sm*s   [2] xre -= sm   [3] xim -= sm*s; s flips with the band parity */
+	int flip = -((sinIndex >> 1) & 1);
+	int keepRe = (sinIndex & 1) - 1, keepIm = ~keepRe;
+	int noiseTabIndex = *noiseTabIndexPtr;
+	int m, gbMask = 0;
+
+	for (m = 0; m < numQMFBands; m++) {
+		int smre, smim, xre, xim;
+
+		if (psi->smBoost[m] != 0) {
+			/* add scaled signal and sinusoid, don't add noise (qFilt = 0) */
+			int flipIm = flip ^ -((m + kStart) & 1);
+
+			smre = ((psi->smBoost[m] ^ flip) - flip) & keepRe;
+			smim = ((psi->smBoost[m] ^ flipIm) - flipIm) & keepIm;
+			noiseTabIndex += 2;		/* noise filtered by 0, but still need to bump index */
+		} else {
+			/* add scaled signal and scaled noise */
+			int qFilt = psi->qFiltLast[m];
+			smre = MULSHIFT32(noiseTab[noiseTabIndex], qFilt) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
+			smim = MULSHIFT32(noiseTab[noiseTabIndex + 1], qFilt) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
+			noiseTabIndex += 2;
+		}
+		noiseTabIndex &= 1023;	/* 512 complex numbers */
+
+		xre = MULSHIFT32(psi->gFiltLast[m], XBuf[0]);
+		xim = MULSHIFT32(psi->gFiltLast[m], XBuf[1]);
+		CLIP_2N_SHIFT30(xre, 32 - FBITS_GLIM_BOOST);
+		CLIP_2N_SHIFT30(xim, 32 - FBITS_GLIM_BOOST);
+
+		xre += smre;	*XBuf++ = xre;
+		xim += smim;	*XBuf++ = xim;
+
+		gbMask |= FASTABS(xre) | FASTABS(xim);
+	}
+	*noiseTabIndexPtr = noiseTabIndex;
+	return gbMask;
+}
+
 /**************************************************************************************
  * Function:    MapHF
  *
@@ -650,7 +693,7 @@ static const int hSmoothCoef[MAX_NUM_SMOOTH_COEFS] PROGMEM = {
 static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRChan *sbrChan, int env, int hfReset)
 {
 	int noiseTabIndex, sinIndex, gainNoiseIndex, hSL;
-	int i, iStart, iEnd, m, idx, j, s, n, smre, smim;
+	int i, iStart, iEnd, m, idx, j;
 	int gFilt, qFilt, xre, xim, gbMask, gbIdx;
 	int *XBuf;
 
@@ -725,53 +768,7 @@ static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *
 			}
 		}
 
-		XBuf = psi->XBuf[i + HF_ADJ][sbrFreq->kStart];
-		gbMask = 0;
-		for (m = 0; m < sbrFreq->numQMFBands; m++) {
-			if (psi->smBoost[m] != 0) {
-				/* add scaled signal and sinusoid, don't add noise (qFilt = 0) */
-				smre = psi->smBoost[m];
-				smim = smre;
-
-				/* sinIndex:  [0] xre += sm   [1] xim += sm*s   [2] xre -= sm   [3] xim -= sm*s  */
-				s = (sinIndex >> 1);	/* if 2 or 3, flip sign to subtract sm */
-				s <<= 31;
-				smre ^= (s >> 31);
-				smre -= (s >> 31);
-				s ^= ((m + sbrFreq->kStart) << 31);
-				smim ^= (s >> 31);
-				smim -= (s >> 31);
-
-				/* if sinIndex == 0 or 2, smim = 0; if sinIndex == 1 or 3, smre = 0 */
-				s = sinIndex << 31;
-				smim &= (s >> 31);
-				s ^= 0x80000000;
-				smre &= (s >> 31);
-
-				noiseTabIndex += 2;		/* noise filtered by 0, but still need to bump index */
-			} else {
-				/* add scaled signal and scaled noise */
-				qFilt = psi->qFiltLast[m];	
-				n = noiseTab[noiseTabIndex++];
-				smre = MULSHIFT32(n, qFilt) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
-
-				n = noiseTab[noiseTabIndex++];
-				smim = MULSHIFT32(n, qFilt) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
-			}
-			noiseTabIndex &= 1023;	/* 512 complex numbers */
-
-			gFilt = psi->gFiltLast[m];
-			xre = MULSHIFT32(gFilt, XBuf[0]);
-			xim = MULSHIFT32(gFilt, XBuf[1]);
-			CLIP_2N_SHIFT30(xre, 32 - FBITS_GLIM_BOOST);
-			CLIP_2N_SHIFT30(xim, 32 - FBITS_GLIM_BOOST);
-
-			xre += smre;	*XBuf++ = xre;
-			xim += smim;	*XBuf++ = xim;
-
-			gbMask |= FASTABS(xre);
-			gbMask |= FASTABS(xim);
-		}
+		gbMask = ApplyGainSlot(psi, psi->XBuf[i + HF_ADJ][sbrFreq->kStart], sbrFreq->numQMFBands, sbrFreq->kStart, sinIndex, &noiseTabIndex);
 		/* update circular buffer index */
 		gainNoiseIndex++;
 		if (gainNoiseIndex == MAX_NUM_SMOOTH_COEFS)
