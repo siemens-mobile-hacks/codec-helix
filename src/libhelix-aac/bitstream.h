@@ -51,8 +51,8 @@
 /* additional external symbols to name-mangle for static linking */
 #define SetBitstreamPointer				STATNAME(SetBitstreamPointer)
 #define GetBits							STATNAME(GetBits)
-#define GetBitsNoAdvance				STATNAME(GetBitsNoAdvance)
-#define AdvanceBitstream				STATNAME(AdvanceBitstream)
+#define GetBitsNoAdvanceSlow			STATNAME(GetBitsNoAdvanceSlow)
+#define AdvanceBitstreamSlow			STATNAME(AdvanceBitstreamSlow)
 #define CalcBitsUsed					STATNAME(CalcBitsUsed)
 #define ByteAlignBitstream				STATNAME(ByteAlignBitstream)
 
@@ -66,8 +66,28 @@ typedef struct _BitStreamInfo {
 /* bitstream.c */
 void SetBitstreamPointer(BitStreamInfo *bsi, int nBytes, unsigned char *buf);
 unsigned int GetBits(BitStreamInfo *bsi, int nBits);
-unsigned int GetBitsNoAdvance(BitStreamInfo *bsi, int nBits);
-void AdvanceBitstream(BitStreamInfo *bsi, int nBits);
+unsigned int GetBitsNoAdvanceSlow(BitStreamInfo *bsi, int nBits);
+void AdvanceBitstreamSlow(BitStreamInfo *bsi, int nBits);
+
+/* Fast paths inlined into the Huffman decoders; the slow paths cross a cache refill. */
+static inline unsigned int GetBitsNoAdvance(BitStreamInfo *bsi, int nBits)
+{
+	nBits &= 0x1f;
+	if (nBits > bsi->cachedBits)
+		return GetBitsNoAdvanceSlow(bsi, nBits);
+	return (bsi->iCache >> (31 - nBits)) >> 1;
+}
+
+static inline void AdvanceBitstream(BitStreamInfo *bsi, int nBits)
+{
+	nBits &= 0x1f;
+	if (nBits > bsi->cachedBits) {
+		AdvanceBitstreamSlow(bsi, nBits);
+		return;
+	}
+	bsi->iCache <<= nBits;
+	bsi->cachedBits -= nBits;
+}
 int CalcBitsUsed(BitStreamInfo *bsi, unsigned char *startBuf, int startOffset);
 void ByteAlignBitstream(BitStreamInfo *bsi);
 

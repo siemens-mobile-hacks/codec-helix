@@ -163,7 +163,7 @@ unsigned int GetBits(BitStreamInfo *bsi, int nBits)
  *              for speed, does not indicate error if you overrun bit buffer 
  *              if nBits == 0, returns 0
  **************************************************************************************/
-unsigned int GetBitsNoAdvance(BitStreamInfo *bsi, int nBits)
+unsigned int GetBitsNoAdvanceSlow(BitStreamInfo *bsi, int nBits)
 {
 	unsigned char *buf;
 	unsigned int data, iCache;
@@ -205,7 +205,7 @@ unsigned int GetBitsNoAdvance(BitStreamInfo *bsi, int nBits)
  *
  * Notes:       generally used following GetBitsNoAdvance(bsi, maxBits)
  **************************************************************************************/
-void AdvanceBitstream(BitStreamInfo *bsi, int nBits)
+void AdvanceBitstreamSlow(BitStreamInfo *bsi, int nBits)
 {
 	nBits &= 0x1f;
 	if (nBits > bsi->cachedBits) {
