@@ -60,6 +60,7 @@
  *   x =  sin(angle);
  * }
  */
+#ifndef HELIX_AAC_ARMV5E
 static const int cos4sin4tab64[64] PROGMEM = {
 	0x40c7d2bd, 0x00c90e90, 0x424ff28f, 0x3ff4e5e0, 0x43cdd89a, 0x03ecadcf, 0x454149fc, 0x3fc395f9,
 	0x46aa0d6d, 0x070de172, 0x4807eb4b, 0x3f6af2e3, 0x495aada2, 0x0a2abb59, 0x4aa22036, 0x3eeb3347,
@@ -70,6 +71,7 @@ static const int cos4sin4tab64[64] PROGMEM = {
 	0x58fb0568, 0x2434f332, 0x595c3e2a, 0x33de87de, 0x59afaf4c, 0x26c0b162, 0x59f54bee, 0x31f79948,
 	0x5a2d0957, 0x29348937, 0x5a56deec, 0x2ff1d9c7, 0x5a72c63b, 0x2b8ef77d, 0x5a80baf6, 0x2dce88aa,
 };
+#endif
 
 /* PostMultiply64() table
  * format = Q30
@@ -81,6 +83,7 @@ static const int cos4sin4tab64[64] PROGMEM = {
  *   x = sin(angle);
  * }
  */
+#ifndef HELIX_AAC_ARMV5E
 static const int cos1sin1tab64[34] PROGMEM = {
 	0x40000000, 0x00000000, 0x43103085, 0x0323ecbe, 0x45f704f7, 0x0645e9af, 0x48b2b335, 0x09640837, 
 	0x4b418bbe, 0x0c7c5c1e, 0x4da1fab5, 0x0f8cfcbe, 0x4fd288dc, 0x1294062f, 0x51d1dc80, 0x158f9a76, 
@@ -88,6 +91,7 @@ static const int cos1sin1tab64[34] PROGMEM = {
 	0x58c542c5, 0x238e7673, 0x5987b08a, 0x261feffa, 0x5a12e720, 0x2899e64a, 0x5a6690ae, 0x2afad269, 
 	0x5a82799a, 0x2d413ccd,
 };
+#endif
 
 /**************************************************************************************
  * Function:    PreMultiply64
@@ -105,6 +109,31 @@ static const int cos1sin1tab64[34] PROGMEM = {
  *              output is limited to sqrt(2)/2 plus GB in full GB
  *              uses 3-mul, 3-add butterflies instead of 4-mul, 2-add
  **************************************************************************************/
+#ifdef HELIX_AAC_ARMV5E
+/* same as below with 16-bit coefficients (cos4sin4tab64_16) and smulw */
+static void PreMultiply64(int *zbuf1)
+{
+	int i, ar1, ai1, ar2, ai2, t;
+	int *zbuf2 = zbuf1 + 64 - 1;
+	const unsigned int *csptr = cos4sin4tab64_16;
+
+	for (i = 64 >> 2; i != 0; i--) {
+		unsigned int wa = *csptr++, wb = *csptr++, wc = *csptr++;
+		ar1 = *(zbuf1 + 0);
+		ai2 = *(zbuf1 + 1);
+		ai1 = *(zbuf2 + 0);
+		ar2 = *(zbuf2 - 1);
+
+		t = SMULWT(ar1 + ai1, wa);
+		*zbuf1++ = SMULWB(ar1, wc) + t;	/* cos*ar1 + sin*ai1 */
+		*zbuf1++ = SMULWB(ai1, wa) - t;	/* cos*ai1 - sin*ar1 */
+
+		t = SMULWT(ar2 + ai2, wb);
+		*zbuf2-- = SMULWB(ai2, wb) - t;	/* cos*ai2 - sin*ar2 */
+		*zbuf2-- = SMULWT(ar2, wc) + t;	/* cos*ar2 + sin*ai2 */
+	}
+}
+#else
 static void PreMultiply64(int *zbuf1)
 {
 	int i, ar1, ai1, ar2, ai2, z1, z2;
@@ -148,6 +177,7 @@ static void PreMultiply64(int *zbuf1)
 		*zbuf2-- = z1;	/* cos*ar2 + sin*ai2 */
 	}
 }
+#endif
 
 /**************************************************************************************
  * Function:    PostMultiply64
@@ -167,6 +197,34 @@ static void PreMultiply64(int *zbuf1)
  *              nSampsOut is rounded up to next multiple of 4, since we calculate
  *                4 samples per loop
  **************************************************************************************/
+#ifdef HELIX_AAC_ARMV5E
+/* same as below with 16-bit coefficients (cos1sin1tab64_16) and smulw */
+static void PostMultiply64(int *fft1, int nSampsOut)
+{
+	int i, ar1, ai1, ar2, ai2, t;
+	int *fft2 = fft1 + 64 - 1;
+	const unsigned int *csptr = cos1sin1tab64_16;
+	unsigned int w = *csptr++, cm = *csptr++;
+
+	for (i = (nSampsOut + 3) >> 2; i != 0; i--) {
+		ar1 = *(fft1 + 0);
+		ai1 = *(fft1 + 1);
+		ar2 = *(fft2 - 1);
+		ai2 = *(fft2 + 0);
+
+		t = SMULWT(ar1 + ai1, w);
+		*fft2-- = t - SMULWB(ai1, w);
+		*fft1++ = t + SMULWB(ar1, cm);
+
+		w = *csptr++;
+		cm = *csptr++;
+		ai2 = -ai2;
+		t = SMULWT(ar2 + ai2, w);
+		*fft2-- = t - SMULWB(ai2, w);
+		*fft1++ = t + SMULWB(ar2, cm);
+	}
+}
+#else
 static void PostMultiply64(int *fft1, int nSampsOut)
 {
 	int i, ar1, ai1, ar2, ai2;
@@ -205,6 +263,7 @@ static void PostMultiply64(int *fft1, int nSampsOut)
 		*fft1++ = t + MULSHIFT32(cms2, ar2);
 	}
 }
+#endif
 
 /**************************************************************************************
  * Function:    QMFAnalysisConv
@@ -306,7 +365,8 @@ void QMFAnalysisConv(int *cTab, int *delay, int dIdx, int *uBuf)
 int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands)
 {
 	int n, y, shift, gbMask;
-	int *delayPtr, *uBuf, *tBuf;
+	int *delayPtr, *tBuf;
+	int *uBuf;
 
 	/* use XBuf[128] as temp buffer for reordering */
 	uBuf = XBuf;		/* first 64 samples */
@@ -433,6 +493,126 @@ void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans
 }
 //#endif
 
+#ifdef HELIX_AAC_ARMV5E
+static __inline void LoadBand(const int *in, int j, int qmfsBands, int *re, int *im)
+{
+	if (j < qmfsBands) {
+		*re = in[2*j];
+		*im = in[2*j + 1];
+	} else {
+		*re = *im = 0;
+	}
+}
+
+/* QMFSynthesis input reordering (tLo[j] = re of band j, tHi[63 - j] = im of band j) fused with PreMultiply64 of both
+ * halves: bands are read straight from inbuf, bands from qmfsBands up are zero */
+#define PREMUL_SYNTH(re0, im0, re1, im1, re62, im62, re63, im63) do { \
+	int t; \
+	t = SMULWT((re0) + (re63), wa); \
+	tLo[2*i] = SMULWB((re0), wc) + t; \
+	tLo[2*i + 1] = SMULWB((re63), wa) - t; \
+	t = SMULWT((re62) + (re1), wb); \
+	tLo[63 - 2*i] = SMULWB((re1), wb) - t; \
+	tLo[62 - 2*i] = SMULWT((re62), wc) + t; \
+	t = SMULWT((im63) + (im0), wa); \
+	tHi[2*i] = SMULWB((im63), wc) + t; \
+	tHi[2*i + 1] = SMULWB((im0), wa) - t; \
+	t = SMULWT((im1) + (im62), wb); \
+	tHi[63 - 2*i] = SMULWB((im62), wb) - t; \
+	tHi[62 - 2*i] = SMULWT((im1), wc) + t; \
+} while (0)
+
+static void PreMultiplySynth(const int *inbuf, int *tLo, int qmfsBands)
+{
+	int *tHi = tLo + 64;
+	const unsigned int *csptr = cos4sin4tab64_16;
+	int i;
+
+	for (i = 0; i < 16; i++) {
+		unsigned int wa = *csptr++, wb = *csptr++, wc = *csptr++;
+		const int *lo = inbuf + 4*i;			/* bands 2i, 2i + 1 */
+		const int *hi = inbuf + 2*(62 - 2*i);	/* bands 62 - 2i, 63 - 2i */
+
+		if (63 - 2*i < qmfsBands) {
+			PREMUL_SYNTH(lo[0], lo[1], lo[2], lo[3], hi[0], hi[1], hi[2], hi[3]);
+		} else if (62 - 2*i >= qmfsBands && 2*i + 1 < qmfsBands) {
+			/* upper pair above the SBR range: zero */
+			int t;
+			t = SMULWT(lo[0], wa);
+			tLo[2*i] = SMULWB(lo[0], wc) + t;
+			tLo[2*i + 1] = -t;
+			t = SMULWT(lo[2], wb);
+			tLo[63 - 2*i] = SMULWB(lo[2], wb) - t;
+			tLo[62 - 2*i] = t;
+			t = SMULWT(lo[1], wa);
+			tHi[2*i] = t;
+			tHi[2*i + 1] = SMULWB(lo[1], wa) - t;
+			t = SMULWT(lo[3], wb);
+			tHi[63 - 2*i] = -t;
+			tHi[62 - 2*i] = SMULWT(lo[3], wc) + t;
+		} else {
+			int re0, im0, re1, im1, re62, im62, re63, im63;
+			LoadBand(inbuf, 2*i, qmfsBands, &re0, &im0);
+			LoadBand(inbuf, 2*i + 1, qmfsBands, &re1, &im1);
+			LoadBand(inbuf, 62 - 2*i, qmfsBands, &re62, &im62);
+			LoadBand(inbuf, 63 - 2*i, qmfsBands, &re63, &im63);
+			PREMUL_SYNTH(re0, im0, re1, im1, re62, im62, re63, im63);
+		}
+	}
+}
+
+#endif
+#ifdef HELIX_AAC_ARMV5E
+static __inline void StoreDelay(int *delay, int off, int v)
+{
+	delay[off] = v;
+}
+
+/* PostMultiply64 of the DCT-IV halves at delay + dIdx*128 fused with the butterflies that write them back in place:
+ * an iteration yields positions n = i and n = 31 - i of both halves */
+static void PostMultiplySynth(int *delay, int dIdx)
+{
+	int *lo = delay + dIdx*128, *hi = lo + 64;
+	int off = dIdx*128;
+	const unsigned int *csptr = cos1sin1tab64_16;
+	unsigned int w = *csptr++, cm = *csptr++;
+	int i;
+
+	for (i = 0; i < 16; i++) {
+		int a = 2*i, b = 62 - 2*i;
+		int lar1 = lo[a], lai1 = lo[a + 1], lar2 = lo[b], lai2 = -lo[b + 1];
+		int har1 = hi[a], hai1 = hi[a + 1], har2 = hi[b], hai2 = -hi[b + 1];
+		int t, l0, l1, l62, l63, h0, h1, h62, h63;
+
+		t = SMULWT(lar1 + lai1, w);
+		l63 = t - SMULWB(lai1, w);
+		l0 = t + SMULWB(lar1, cm);
+		t = SMULWT(har1 + hai1, w);
+		h63 = t - SMULWB(hai1, w);
+		h0 = t + SMULWB(har1, cm);
+
+		w = *csptr++;
+		cm = *csptr++;
+		t = SMULWT(lar2 + lai2, w);
+		l62 = t - SMULWB(lai2, w);
+		l1 = t + SMULWB(lar2, cm);
+		t = SMULWT(har2 + hai2, w);
+		h62 = t - SMULWB(hai2, w);
+		h1 = t + SMULWB(har2, cm);
+
+		/* butterflies: a = lo, b = hi with the odd sample negated */
+		StoreDelay(delay, off + a, h0 - l0);
+		StoreDelay(delay, off + a + 1, -h1 - l1);
+		StoreDelay(delay, off + 64 + a, h0 + l0);
+		StoreDelay(delay, off + 64 + a + 1, -h1 + l1);
+		StoreDelay(delay, off + b, h62 - l62);
+		StoreDelay(delay, off + b + 1, -h63 - l63);
+		StoreDelay(delay, off + 64 + b, h62 + l62);
+		StoreDelay(delay, off + 64 + b + 1, -h63 + l63);
+	}
+}
+
+#endif
 /**************************************************************************************
  * Function:    QMFSynthesis
  *
@@ -453,15 +633,22 @@ void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans
  * Notes:       assumes MIN_GBITS_IN_QMFS guard bits in input, either from
  *                QMFAnalysis (if upsampling only) or from MapHF (if SBR on)
  **************************************************************************************/
-void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans)
+/* everything of the synthesis QMF up to the final convolution: the new slot of the delay buffer */
+static void QMFSynthesisDCT(int *inbuf, int *delay, int dIdx, int qmfsBands)
 {
-	int n, a0, a1, b0, b1, dOff0, dOff1, dIdx;
+#ifndef HELIX_AAC_ARMV5E
+	int n, a0, a1, b0, b1, dOff0, dOff1;
+#endif
 	int *tBufLo, *tBufHi;
 
-	dIdx = *delayIdx;
 	tBufLo = delay + dIdx*128 + 0;
 	tBufHi = delay + dIdx*128 + 127;
 
+#ifdef HELIX_AAC_ARMV5E
+	/* reorder into the DCT-IV halves (re ascending, im descending) fused with PreMultiply64 */
+	PreMultiplySynth(inbuf, tBufLo, qmfsBands);
+	tBufHi = tBufLo + 64;
+#else
 	/* reorder inputs to DCT-IV, only use first qmfsBands (complex) samples 
 	 * TODO - fuse with PreMultiply64 to avoid separate reordering steps
 	 */
@@ -498,10 +685,16 @@ void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *o
 	PreMultiply64(tBufLo);
 	PreMultiply64(tBufHi);
 
+#endif
+
 	/* 3 GB in, 1 GB out */
 	FFT32C(tBufLo);
 	FFT32C(tBufHi);
 
+#ifdef HELIX_AAC_ARMV5E
+	/* 1 GB in, 2 GB out: PostMultiply64 of both halves fused with the output butterflies */
+	PostMultiplySynth(delay, dIdx);
+#else
 	/* 1 GB in, 2 GB out */
 	PostMultiply64(tBufLo, 64);
 	PostMultiply64(tBufHi, 64);
@@ -521,6 +714,14 @@ void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *o
 		delay[dOff1++] = (b1 + a1);
 	}
 
+#endif
+}
+
+void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans)
+{
+	int dIdx = *delayIdx;
+
+	QMFSynthesisDCT(inbuf, delay, dIdx, qmfsBands);
 	QMFSynthesisConv((int *)cTabS, delay, dIdx, outbuf, nChans);
 
 	*delayIdx = (*delayIdx == NUM_QMF_DELAY_BUFS - 1 ? 0 : *delayIdx + 1);

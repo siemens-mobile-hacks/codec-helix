@@ -135,6 +135,9 @@
 #define noiseTab						STATNAME(noiseTab)
 #define cTabA							STATNAME(cTabA)
 #define cTabS							STATNAME(cTabS)
+#define cos4sin4tab64_16				STATNAME(cos4sin4tab64_16)
+#define cos1sin1tab64_16				STATNAME(cos1sin1tab64_16)
+#define twidTabOdd32_16					STATNAME(twidTabOdd32_16)
 
 /* do y <<= n, clipping to range [-2^30, 2^30 - 1] (i.e. output has one guard bit) */
 #define CLIP_2N_SHIFT30(y, n) { \
@@ -379,5 +382,8 @@ extern const int log2Tab[65];
 extern const int noiseTab[512*2];
 extern const int cTabA[165];
 extern const int cTabS[640];
+extern const unsigned int cos4sin4tab64_16[48];
+extern const unsigned int cos1sin1tab64_16[34];
+extern const unsigned int twidTabOdd32_16[48];
 
 #endif	/* _SBR_H */

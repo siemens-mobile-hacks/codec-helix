@@ -47,6 +47,11 @@
 #include "assembly.h"
 
 #define SQRT1_2	0x5a82799a
+#ifdef HELIX_AAC_ARMV5E
+#define SQRT1_2_MUL(x)	SMULWB((x), 0x5a82u)
+#else
+#define SQRT1_2_MUL(x)	MULSHIFT32(SQRT1_2, (x))
+#endif
 
 /* swap RE{p0} with RE{p1} and IM{P0} with IM{P1} */
 #define swapcplx(p0,p1) \
@@ -59,6 +64,7 @@ static const unsigned char bitrevtab32[9] = {
 */
 
 /* twiddle table for radix 4 pass, format = Q31 */
+#ifndef HELIX_AAC_ARMV5E
 static const int twidTabOdd32[8*6] = {
 	0x40000000, 0x00000000, 0x40000000, 0x00000000, 0x40000000, 0x00000000, 0x539eba45, 0xe7821d59, 
 	0x4b418bbe, 0xf383a3e2, 0x58c542c5, 0xdc71898d, 0x5a82799a, 0xd2bec333, 0x539eba45, 0xe7821d59, 
@@ -67,6 +73,7 @@ static const int twidTabOdd32[8*6] = {
 	0x58c542c5, 0xcac933ae, 0xcdb72c7e, 0xf383a3e2, 0x00000000, 0xd2bec333, 0x539eba45, 0xc4df2862, 
 	0xac6145bb, 0x187de2a7, 0xdd5d0b08, 0xe7821d59, 0x4b418bbe, 0xc13ad060, 0xa73abd3b, 0x3536cc52, 
 };
+#endif
 
 /**************************************************************************************
  * Function:    BitReverse32
@@ -153,10 +160,10 @@ static void R8FirstPass32(int *r0)
 		r6 = r5 - r8;
 		r7 = r5 + r8;
 
-		r2 = MULSHIFT32(SQRT1_2, r2);	/* can use r4, r5, r8, or r9 for constant and lo32 scratch reg */
-		r3 = MULSHIFT32(SQRT1_2, r3);
-		r6 = MULSHIFT32(SQRT1_2, r6);
-		r7 = MULSHIFT32(SQRT1_2, r7);
+		r2 = SQRT1_2_MUL(r2);	/* can use r4, r5, r8, or r9 for constant and lo32 scratch reg */
+		r3 = SQRT1_2_MUL(r3);
+		r6 = SQRT1_2_MUL(r6);
+		r7 = SQRT1_2_MUL(r7);
 
 		r4 = r10 + r12;
 		r5 = r10 - r12;
@@ -269,6 +276,30 @@ static void R4Core32(int *r0)
 {
 	int r2, r3, r4, r5, r6, r7;
 	int r8, r9, r10, r12, r14;
+#ifdef HELIX_AAC_ARMV5E
+	/* 16-bit twiddles { r2 | r3 << 16 }, { r2 + 2 r3 } and smulw */
+	const unsigned int *r1 = twidTabOdd32_16;
+
+	r10 = 8;
+	do {
+		r4 = r0[16];
+		r5 = r0[17];
+		r12 = SMULWT(r4 + r5, r1[0]);
+		r5  = SMULWB(r5, r1[0]) + r12;
+		r4  = SMULWB(r4, r1[1]) - r12;
+
+		r6 = r0[32];
+		r7 = r0[33];
+		r12 = SMULWT(r6 + r7, r1[2]);
+		r7  = SMULWB(r7, r1[2]) + r12;
+		r6  = SMULWB(r6, r1[3]) - r12;
+
+		r8 = r0[48];
+		r9 = r0[49];
+		r12 = SMULWT(r8 + r9, r1[4]);
+		r9  = SMULWB(r9, r1[4]) + r12;
+		r8  = SMULWB(r8, r1[5]) - r12;
+#else
 	int *r1;
 
 	r1 = (int *)twidTabOdd32;
@@ -304,6 +335,7 @@ static void R4Core32(int *r0)
 		r9  = MULSHIFT32(r2, r9) + r12;
 		r2 += 2*r3;
 		r8  = MULSHIFT32(r2, r8) - r12;
+#endif
 
 		r2 = r0[0];
 		r3 = r0[1];
