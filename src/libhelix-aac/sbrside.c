@@ -44,6 +44,9 @@
  **************************************************************************************/
 
 #include "sbr.h"
+#ifdef AAC_ENABLE_PS
+#include "ps.h"
+#endif
 
 /**************************************************************************************
  * Function:    GetSampRateIdx
@@ -494,7 +497,7 @@ static void CopyCouplingInverseFilterMode(int numNoiseFloorBands, unsigned char 
  *
  * Return:      none
  **************************************************************************************/
-void UnpackSBRSingleChannel(BitStreamInfo *bsi, PSInfoSBR *psi, int chBase)
+void UnpackSBRSingleChannel(BitStreamInfo *bsi, PSInfoSBR *psi, int chBase, struct _PSInfoPS *ps)
 {
 	int bitsLeft;
 	SBRHeader *sbrHdr = &(psi->sbrHdr[chBase]);
@@ -524,9 +527,20 @@ void UnpackSBRSingleChannel(BitStreamInfo *bsi, PSInfoSBR *psi, int chBase)
 
 		bitsLeft = 8 * psi->extendedDataSize;
 
-		/* get ID, unpack extension info, do whatever is necessary with it... */
+#ifdef AAC_ENABLE_PS
+		/* bs_extension_id and extension data; the only one defined for SBR is parametric stereo */
+		while (bitsLeft > 7 && ps) {
+			int extId = GetBits(bsi, 2);
+			bitsLeft -= 2;
+			if (extId != EXTENSION_ID_PS)
+				break;
+			bitsLeft -= ParsePSData(bsi, ps, bitsLeft);
+		}
+#else
+		(void)ps;
+#endif
 		while (bitsLeft > 0) {
-			GetBits(bsi, 8);
+			GetBits(bsi, bitsLeft < 8 ? bitsLeft : 8);
 			bitsLeft -= 8;
 		}
 	}

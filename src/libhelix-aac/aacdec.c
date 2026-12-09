@@ -44,6 +44,9 @@
  **************************************************************************************/
 
 #include "aaccommon.h"
+#ifdef AAC_ENABLE_PS
+#include "ps.h"
+#endif
 
 //#include "profile.h"
 
@@ -149,6 +152,24 @@ int AACFindSyncWord(unsigned char *buf, int nBytes)
 	return -1;
 }
 
+/* parametric stereo on (stereo output) or off (mono output, no PS processing); no-op without PS support */
+void AACSetPSEnable(HAACDecoder hAACDecoder, int enable)
+{
+#ifdef AAC_ENABLE_PS
+	AACDecInfo *aacDecInfo = (AACDecInfo *)hAACDecoder;
+	PSInfoPS *ps = aacDecInfo ? (PSInfoPS *)aacDecInfo->psInfoPS : 0;
+
+	if (!ps || ps->enable == enable)
+		return;
+	ps->enable = enable;
+	if (enable)
+		ps->resetPending = 1;
+#else
+	(void)hAACDecoder;
+	(void)enable;
+#endif
+}
+
 /**************************************************************************************
  * Function:    AACGetLastFrameInfo
  *
@@ -181,10 +202,15 @@ void AACGetLastFrameInfo(HAACDecoder hAACDecoder, AACFrameInfo *aacFrameInfo)
 	} else {
 		aacFrameInfo->bitRate =       aacDecInfo->bitRate;
 		aacFrameInfo->nChans =        aacDecInfo->nChans;
+#ifdef AAC_ENABLE_PS
+		if (aacDecInfo->psInfoPS && ((PSInfoPS *)aacDecInfo->psInfoPS)->seen && ((PSInfoPS *)aacDecInfo->psInfoPS)->enable &&
+				aacDecInfo->nChans == 1)
+			aacFrameInfo->nChans = 2;
+#endif
 		aacFrameInfo->sampRateCore =  aacDecInfo->sampRate;
 		aacFrameInfo->sampRateOut =   aacDecInfo->sampRate * (aacDecInfo->sbrEnabled ? 2 : 1);
 		aacFrameInfo->bitsPerSample = 16;
-		aacFrameInfo->outputSamps =   aacDecInfo->nChans * AAC_MAX_NSAMPS * (aacDecInfo->sbrEnabled ? 2 : 1);
+		aacFrameInfo->outputSamps =   aacFrameInfo->nChans * AAC_MAX_NSAMPS * (aacDecInfo->sbrEnabled ? 2 : 1);
 		aacFrameInfo->profile =       aacDecInfo->profile;
 		aacFrameInfo->tnsUsed =       aacDecInfo->tnsUsed;
 		aacFrameInfo->pnsUsed =       aacDecInfo->pnsUsed;

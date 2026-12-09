@@ -1,6 +1,6 @@
 /*
- * Convolutions of the SBR QMF banks for ARMv5TE: the 64-band synthesis (see QMFSynthesisConv in sbrqmf.c) and the
- * 32-band analysis (QMFAnalysisConvReorder).
+ * Convolutions of the SBR QMF banks for ARMv5TE: the 64-band synthesis (see QMFSynthesisConv in sbrqmf.c) for one
+ * or two channels, and the 32-band analysis (QMFAnalysisConvReorder).
  * Coefficients are the 16-bit pairs of cTabS16 (sbrqmfs16.c): smulw/smlaw take one cycle on ARM926, smull/smlal four.
  * The delay buffer is mirrored (delay[1280 + i] == delay[i], kept by QMFSynthesis), so the ten taps of every
  * output sample are fixed offsets from two pointers and need no ring wrap-around checks.
@@ -68,6 +68,103 @@ raac_QMFSynthesisConv:
 	bne		1b
 	pop		{r4-r11, pc}
 	.size raac_QMFSynthesisConv, . - raac_QMFSynthesisConv
+
+/*
+ * void QMFSynthesisConvStereo(const unsigned int *cTab16, const int *slotL, const int *slotR, short *outbuf)
+ *
+ * QMFSynthesisConv of two channels in one pass over the coefficients: slotX = delayX + dIdxX * 128 (mirrored delay
+ * buffers), output interleaved L, R.
+ */
+	.global raac_QMFSynthesisConvStereo
+	.type raac_QMFSynthesisConvStereo, %function
+raac_QMFSynthesisConvStereo:
+	push	{r4-r11, lr}
+	mov		r5, r3						/* outbuf */
+	add		r3, r2, #(DELAY_LEN * 4)	/* p0R */
+	sub		r4, r3, #4					/* p1R */
+	add		r1, r1, #(DELAY_LEN * 4)	/* p0L */
+	sub		r2, r1, #4					/* p1L */
+	mov		lr, #64
+
+	.macro TAP2 off, coef, half, first
+	.if \off == 4096
+	sub		r12, r1, #4096
+	ldr		r9, [r12]
+	.else
+	ldr		r9, [r1, #-\off]
+	.endif
+	.if \first
+	smulw\half	r10, r9, \coef
+	.else
+	smlaw\half	r10, r9, \coef, r10
+	.endif
+	.if \off == 4096
+	sub		r12, r3, #4096
+	ldr		r9, [r12]
+	.else
+	ldr		r9, [r3, #-\off]
+	.endif
+	.if \first
+	smulw\half	r11, r9, \coef
+	.else
+	smlaw\half	r11, r9, \coef, r11
+	.endif
+	.endm
+
+	.macro TAP2B off, coef, half
+	.if \off == 4096
+	sub		r12, r2, #4096
+	ldr		r9, [r12]
+	.else
+	ldr		r9, [r2, #-\off]
+	.endif
+	smlaw\half	r10, r9, \coef, r10
+	.if \off == 4096
+	sub		r12, r4, #4096
+	ldr		r9, [r12]
+	.else
+	ldr		r9, [r4, #-\off]
+	.endif
+	smlaw\half	r11, r9, \coef, r11
+	.endm
+
+	.macro OUT acc
+	add		\acc, \acc, #(1 << (FBITS_OUT_QMFS - 1))
+	mov		\acc, \acc, asr #FBITS_OUT_QMFS
+	mov		r9, \acc, asr #15
+	teq		r9, \acc, asr #31
+	movne	r9, #0x7F00
+	orrne	r9, r9, #0xFF
+	eorne	\acc, r9, \acc, asr #31
+	strh	\acc, [r5], #2
+	.endm
+
+1:
+	ldmia	r0!, {r6-r8}				/* c0..c5 */
+	TAP2	0, r6, b, 1
+	TAP2B	0, r6, t
+	TAP2	1024, r7, b, 0
+	TAP2B	1024, r7, t
+	TAP2	2048, r8, b, 0
+	TAP2B	2048, r8, t
+	ldmia	r0!, {r6, r7}				/* c6..c9 */
+	TAP2	3072, r6, b, 0
+	TAP2B	3072, r6, t
+	TAP2	4096, r7, b, 0
+	TAP2B	4096, r7, t
+
+	add		r1, r1, #4
+	sub		r2, r2, #4
+	add		r3, r3, #4
+	sub		r4, r4, #4
+
+	OUT		r10
+	OUT		r11
+
+	subs	lr, lr, #1
+	bne		1b
+	pop		{r4-r11, pc}
+	.size raac_QMFSynthesisConvStereo, . - raac_QMFSynthesisConvStereo
 
 /*
  * void QMFAnalysisConvReorder(const unsigned int *cTabA16, const int *newest, int *tBuf)

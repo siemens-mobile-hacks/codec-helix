@@ -55,6 +55,9 @@
 #if defined(HELIX_FEATURE_AUDIO_CODEC_AAC_SBR)
 #  define AAC_ENABLE_SBR
 #endif //  HELIX_FEATURE_AUDIO_CODEC_AAC_SBR.
+#if defined(HELIX_FEATURE_AUDIO_CODEC_AAC_PS) && defined(AAC_ENABLE_SBR)
+#  define AAC_ENABLE_PS
+#endif
 
 #if !defined(ARDUINO) 
 #  if defined(__clang__)
@@ -134,6 +137,9 @@ typedef struct _AACDecInfo {
 	/* pointers to platform-specific state information */
 	void *psInfoBase;	/* baseline MPEG-4 LC decoding */
 	void *psInfoSBR;	/* MPEG-4 SBR decoding */
+#ifdef AAC_ENABLE_PS
+	void *psInfoPS;		/* parametric stereo decoding */
+#endif
 	
 	/* raw decoded data, before rounding to 16-bit PCM (for postprocessing such as SBR) */
 	void *rawSampleBuf[AAC_MAX_NCHANS];

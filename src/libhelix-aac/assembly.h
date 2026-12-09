@@ -659,17 +659,21 @@ clip to [-2^n, 2^n-1], valid range of n = [1, 30]
     }
 #endif
 
-/* ARMv5TE 32x16 multiplies for the HELIX_AAC_ARMV5E paths:
+/* ARMv5TE 32x16 and 16x16 multiplies for the HELIX_AAC_ARMV5E paths and parametric stereo:
  * the instructions on ARM with the DSP extension, C with the same results elsewhere.
  * b selects its bottom or top signed halfword. */
 #if defined(__GNUC__) && defined(__ARM_FEATURE_DSP) && (!defined(__thumb__) || defined(__thumb2__))
 static __inline int SMULWB(int a, unsigned int b) { int r; __asm__ ("smulwb %0, %1, %2" : "=r"(r) : "r"(a), "r"(b)); return r; }
 static __inline int SMULWT(int a, unsigned int b) { int r; __asm__ ("smulwt %0, %1, %2" : "=r"(r) : "r"(a), "r"(b)); return r; }
 static __inline int SMLAWT(int a, unsigned int b, int acc) { int r; __asm__ ("smlawt %0, %1, %2, %3" : "=r"(r) : "r"(a), "r"(b), "r"(acc)); return r; }
+static __inline int SMULTT(int a, int b) { int r; __asm__ ("smultt %0, %1, %2" : "=r"(r) : "r"(a), "r"(b)); return r; }
+static __inline int SMLATT(int a, int b, int acc) { int r; __asm__ ("smlatt %0, %1, %2, %3" : "=r"(r) : "r"(a), "r"(b), "r"(acc)); return r; }
 #else
 static __inline int SMULWB(int a, unsigned int b) { return (int)(((long long)a * (short)(b & 0xFFFF)) >> 16); }
 static __inline int SMULWT(int a, unsigned int b) { return (int)(((long long)a * (short)(b >> 16)) >> 16); }
 static __inline int SMLAWT(int a, unsigned int b, int acc) { return (int)((unsigned int)acc + (unsigned int)SMULWT(a, b)); }
+static __inline int SMULTT(int a, int b) { return (int)((unsigned int)(a >> 16) * (unsigned int)(b >> 16)); }
+static __inline int SMLATT(int a, int b, int acc) { return (int)((unsigned int)acc + (unsigned int)SMULTT(a, b)); }
 #endif
 
 #endif /* _ASSEMBLY_H */

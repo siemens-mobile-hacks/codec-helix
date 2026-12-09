@@ -485,6 +485,7 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
 #ifdef HELIX_AAC_ARM_ASM
 _Static_assert(FBITS_OUT_QMFS == 3, "sbrqmf_arm.S assumes FBITS_OUT_QMFS == 3");
 void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans);
+void QMFSynthesisConvStereo(const unsigned int *cTab16, const int *slotL, const int *slotR, short *outbuf);
 #else
 void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans)
 {
@@ -767,3 +768,18 @@ void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *o
 
 	*delayIdx = (*delayIdx == NUM_QMF_DELAY_BUFS - 1 ? 0 : *delayIdx + 1);
 }
+
+#ifdef HELIX_AAC_ARM_ASM
+/* both channels of a stereo slot: one pass over the window coefficients, output interleaved L, R */
+void QMFSynthesisStereo(int *inL, int *inR, int *delayL, int *delayIdxL, int *delayR, int *delayIdxR, int qmfsBands, short *outbuf)
+{
+	int dIdxL = *delayIdxL, dIdxR = *delayIdxR;
+
+	QMFSynthesisDCT(inL, delayL, dIdxL, qmfsBands);
+	QMFSynthesisDCT(inR, delayR, dIdxR, qmfsBands);
+	QMFSynthesisConvStereo(cTabS16, delayL + dIdxL*128, delayR + dIdxR*128, outbuf);
+
+	*delayIdxL = (dIdxL == NUM_QMF_DELAY_BUFS - 1 ? 0 : dIdxL + 1);
+	*delayIdxR = (dIdxR == NUM_QMF_DELAY_BUFS - 1 ? 0 : dIdxR + 1);
+}
+#endif

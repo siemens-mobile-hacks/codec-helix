@@ -6,6 +6,8 @@
 # Optional environment variables:
 #   REPORTER_AAC=/path/synthetic-256k.aac   partial-ADTS-frame input (issue #44)
 #   AUDIO_TOOLS_DIR=/path/arduino-audio-tools  also syntax-checks the wrapper
+#   EXTRA_CFLAGS="-DHELIX_FEATURE_AUDIO_CODEC_AAC_PS -DHELIX_AAC_ARMV5E"  decoder options; with PS the HE-AAC v2
+#                                                                         input is checked in stereo
 #
 # Needs: g++, gcc, ffmpeg (with the built-in aac and libmp3lame), python3 + numpy.
 # Optional: libfdk-aac (pkg-config fdk-aac) for the HE-AAC inputs.
@@ -20,8 +22,9 @@ ok()   { echo "PASS  $1"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $1"; fail=$((fail+1)); }
 note() { echo "KNOWN $1"; known=$((known+1)); }
 
-CFLAGS="-O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0"
-CXXFLAGS="-std=gnu++17 -O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 -include $here/host_stubs.h -include algorithm -I$src"
+CFLAGS="-O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 ${EXTRA_CFLAGS:-}"
+CXXFLAGS="-std=gnu++17 -O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 ${EXTRA_CFLAGS:-} -include $here/host_stubs.h -include algorithm -I$src"
+[ -n "${EXTRA_CFLAGS:-}" ] && echo "decoder options: $EXTRA_CFLAGS"
 # SANITIZE=1: AddressSanitizer + UBSan, any sanitizer report aborts the run
 if [ -n "${SANITIZE:-}" ]; then
   # The libhelix C code relies on wrap-around of signed shifts and arithmetic
@@ -119,6 +122,18 @@ if [ -n "$he_aac" ]; then
       && ok "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
       || bad "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
   done
+  case " ${EXTRA_CFLAGS:-} " in
+    *" -DHELIX_FEATURE_AUDIO_CODEC_AAC_PS "*)
+      "$he_aac" v2 44100 32000 "$work/he_in.pcm" "$work/he2.aac"
+      ffmpeg -v error -y -i "$work/he2.aac" -f s16le -ac 2 -ar 44100 "$work/he2_ref.pcm"
+      "$work/decode_file" aac 1024 "$work/he2.aac" "$work/he2.pcm" >/dev/null
+      for c in 0 1; do
+        python3 -I "$here/compare_pcm.py" "$work/he2_ref.pcm" "$work/he2.pcm" 2 45 --channel $c >/dev/null \
+          && ok "HE-AAC v2 (parametric stereo) 32k channel $c decodes correctly vs ffmpeg (worst block >= 45 dB)" \
+          || bad "HE-AAC v2 (parametric stereo) 32k channel $c decodes correctly vs ffmpeg (worst block >= 45 dB)"
+      done
+      ;;
+  esac
 else
   note "HE-AAC not checked (needs libfdk-aac)"
 fi

@@ -121,6 +121,8 @@
 #define SqrtFix							STATNAME(SqrtFix)
 #define QMFAnalysis						STATNAME(QMFAnalysis)
 #define QMFSynthesis					STATNAME(QMFSynthesis)
+#define QMFSynthesisStereo				STATNAME(QMFSynthesisStereo)
+#define QMFSynthesisConvStereo			STATNAME(QMFSynthesisConvStereo)
 #define GetSampRateIdx					STATNAME(GetSampRateIdx)
 #define UnpackSBRHeader					STATNAME(UnpackSBRHeader)
 #define UnpackSBRSingleChannel			STATNAME(UnpackSBRSingleChannel)
@@ -374,11 +376,13 @@ int SqrtFix(int x, int fBitsIn, int *fBitsOut);
 /* sbrqmf.c */
 int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands);
 void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans);
+void QMFSynthesisStereo(int *inL, int *inR, int *delayL, int *delayIdxL, int *delayR, int *delayIdxR, int qmfsBands, short *outbuf);
 
 /* sbrside.c */
 int GetSampRateIdx(int sampRate);
 int UnpackSBRHeader(BitStreamInfo *bsi, SBRHeader *sbrHdr);
-void UnpackSBRSingleChannel(BitStreamInfo *bsi, PSInfoSBR *psi, int chOut);
+struct _PSInfoPS;
+void UnpackSBRSingleChannel(BitStreamInfo *bsi, PSInfoSBR *psi, int chOut, struct _PSInfoPS *ps);
 void UnpackSBRChannelPair(BitStreamInfo *bsi, PSInfoSBR *psi, int chOut);
 
 /* sbrtabs.c */

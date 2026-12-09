@@ -64,3 +64,6 @@
 #ifndef ESP8266
 #  define HELIX_FEATURE_AUDIO_CODEC_AAC_SBR
 #endif
+
+/// HE-AAC v2 parametric stereo (needs SBR, about 13 KB more state): define HELIX_FEATURE_AUDIO_CODEC_AAC_PS,
+/// see "Decoder Options" in README.md
