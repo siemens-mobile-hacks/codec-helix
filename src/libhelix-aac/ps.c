@@ -90,10 +90,21 @@ static __inline void PackMix(const int *h, unsigned int *h02, unsigned int *h13)
 	*h13 = ((unsigned int)h[1] >> 16) | ((unsigned int)h[3] & 0xFFFF0000u);
 }
 
-/* |x|^2 from the upper halves, scaled down for headroom: the transient detector only uses ratios */
-static __inline int Power(const int *x)
+/* acc + |x / 2|^2 in 64 bits: the transient detector compares powers over a wide dynamic range; halving keeps the
+ * sum of all 58 components of parameter band 19 below 2^62 even at full scale */
+static __inline Word64 AddPower(Word64 acc, const int *x)
 {
-	return SMLATT(x[1], x[1], SMULTT(x[0], x[0])) >> 1;
+	int re = x[0] >> 1, im = x[1] >> 1;
+
+	return MADD64(MADD64(acc, re, re), im, im);
+}
+
+/* x * c for a non-negative energy x and a Q31 factor 0 <= c < 1 */
+static __inline Word64 MulEnergyQ31(Word64 x, int c)
+{
+	unsigned int hi = (unsigned int)(x >> 32), lo = (unsigned int)x;
+
+	return (Word64)(((unsigned long long)hi * (unsigned int)c) << 1) + (Word64)(((unsigned long long)lo * (unsigned int)c) >> 31);
 }
 
 /* all-pass decorrelator (8.6.4.5.3) of count bands from band k: hist = sHistShort[k][(pos - 2) & 3] (s delayed by
@@ -430,14 +441,14 @@ static void HybridAnalysis2(const int (*in)[2], int (*out)[2], int reverse)
 }
 
 /* transient detection (8.6.4.5.2): gain per parameter band, Q15 */
-static void TransientGains(PSInfoPS *ps, const int *power, int *gain)
+static void TransientGains(PSInfoPS *ps, const Word64 *power, int *gain)
 {
 	int i;
 
 	for (i = 0; i < PS_PAR_BANDS; i++) {
-		int p = power[i];
-		int peak = MulQ31(ps->peakDecayNrg[i], psPeakDecayFactor);
-		int smooth, diff;
+		Word64 p = power[i];
+		Word64 peak = MulEnergyQ31(ps->peakDecayNrg[i], psPeakDecayFactor);
+		Word64 smooth, diff;
 
 		if (peak < p)
 			peak = p;
@@ -445,11 +456,13 @@ static void TransientGains(PSInfoPS *ps, const int *power, int *gain)
 		smooth = ps->powerSmooth[i] += (p - ps->powerSmooth[i] + 2) >> 2;
 		diff = ps->peakDecayDiffSmooth[i] += (peak - p - ps->peakDecayDiffSmooth[i] + 2) >> 2;
 
-		/* gain = min(1, smooth / (1.5 * diff)) */
+		/* gain = min(1, smooth / (1.5 * diff)): diff scaled to 15 bits, so smooth < 1.5 * diff keeps smooth * 43691 in
+		 * 32 bits */
 		if (diff <= 0 || smooth >= diff + (diff >> 1)) {
 			gain[i] = 0x7FFF;
 		} else {
-			int sh = 17 - CLZ(diff);
+			unsigned int hi = (unsigned int)(diff >> 32);
+			int sh = (hi ? 64 - CLZ(hi) : 32 - CLZ((unsigned int)diff)) - 15;
 			if (sh > 0) {
 				smooth >>= sh;
 				diff >>= sh;
@@ -542,7 +555,8 @@ static void StartEnvelope(PSInfoPS *ps, int e)
 
 void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[64][2], int n)
 {
-	int s[10][2], power[PS_PAR_BANDS], gain[PS_PAR_BANDS];
+	int s[10][2], gain[PS_PAR_BANDS];
+	Word64 power[PS_PAR_BANDS], p19;
 	int lHyb[10][2], rHyb[10][2], d[PS_ALLPASS_BANDS][2];
 	int *xRow = XBuf[PS_HF_ADJ + n][0];
 	int *rRow = ps->RRow[0];
@@ -551,7 +565,7 @@ void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[64][2], int n)
 	int kDelay14 = kTop < PS_SHORT_DELAY_BAND ? kTop : PS_SHORT_DELAY_BAND;
 	int pos = ps->histPos, posShort = pos & (PS_HIST_SHORT - 1);
 	unsigned int *h02 = ps->h02, *h13 = ps->h13;
-	int k, i, q, p19;
+	int k, i, q;
 
 	while (n > ps->borderPos[ps->env + 1])
 		StartEnvelope(ps, ++ps->env);
@@ -576,25 +590,25 @@ void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[64][2], int n)
 	for (k = 0; k < 10; k++) {
 		ps->sHistShort[k][posShort][0] = s[k][0];
 		ps->sHistShort[k][posShort][1] = s[k][1];
-		power[kToI20[k]] += Power(s[k]);
+		power[kToI20[k]] = AddPower(power[kToI20[k]], s[k]);
 	}
 	for (k = 10; k < kAllpass; k++) {
 		const int *x = &xRow[2*(k - 7)];
 		ps->sHistShort[k][posShort][0] = x[0];
 		ps->sHistShort[k][posShort][1] = x[1];
-		power[kToI20[k]] += Power(x);
+		power[kToI20[k]] = AddPower(power[kToI20[k]], x);
 	}
 	for (k = kAllpass; k < kDelay14; k++) {
 		const int *x = &xRow[2*(k - 7)];
 		ps->sHistLong[k - PS_ALLPASS_BANDS][pos][0] = x[0];
 		ps->sHistLong[k - PS_ALLPASS_BANDS][pos][1] = x[1];
-		power[kToI20[k]] += Power(x);
+		power[kToI20[k]] = AddPower(power[kToI20[k]], x);
 	}
 	for (k = kDelay14, p19 = 0; k < kTop; k++) {
 		const int *x = &xRow[2*(k - 7)];
 		ps->sHistShort[k][posShort][0] = x[0];
 		ps->sHistShort[k][posShort][1] = x[1];
-		p19 += Power(x);
+		p19 = AddPower(p19, x);
 	}
 	power[19] += p19;
 	TransientGains(ps, power, gain);

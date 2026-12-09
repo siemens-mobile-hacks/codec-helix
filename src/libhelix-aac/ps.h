@@ -8,6 +8,7 @@
 #define _PS_H
 
 #include "aaccommon.h"
+#include "assembly.h"
 #include "bitstream.h"
 
 #define EXTENSION_ID_PS		2
@@ -72,9 +73,9 @@ typedef struct _PSInfoPS {
 
 	/* processing state */
 	int hPrev[PS_PAR_BANDS][4];							/* mixing matrix at the end of the previous frame, Q30 */
-	int peakDecayNrg[PS_PAR_BANDS];
-	int powerSmooth[PS_PAR_BANDS];
-	int peakDecayDiffSmooth[PS_PAR_BANDS];
+	Word64 peakDecayNrg[PS_PAR_BANDS];					/* transient detector, energies of the full-precision power */
+	Word64 powerSmooth[PS_PAR_BANDS];
+	Word64 peakDecayDiffSmooth[PS_PAR_BANDS];
 	int histPos;
 	int kTopPrev;
 	int hybridIn[3][PS_HYBRID_LOOKAHEAD + PS_SLOTS + PS_HYBRID_LOOKAHEAD][2];

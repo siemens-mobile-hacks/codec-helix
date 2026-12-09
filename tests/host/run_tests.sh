@@ -157,9 +157,9 @@ if [ -n "$he_aac" ]; then
       ffmpeg -v error -y -i "$work/he2.aac" -f s16le -ac 2 -ar 44100 "$work/he2_ref.pcm"
       "$work/decode_file" aac 1024 "$work/he2.aac" "$work/he2.pcm" >/dev/null
       for c in 0 1; do
-        python3 -I "$here/compare_pcm.py" "$work/he2_ref.pcm" "$work/he2.pcm" 2 45 --channel $c >/dev/null \
-          && ok "HE-AAC v2 (parametric stereo) 32k channel $c decodes correctly vs ffmpeg (worst block >= 45 dB)" \
-          || bad "HE-AAC v2 (parametric stereo) 32k channel $c decodes correctly vs ffmpeg (worst block >= 45 dB)"
+        python3 -I "$here/compare_pcm.py" "$work/he2_ref.pcm" "$work/he2.pcm" 2 70 --channel $c >/dev/null \
+          && ok "HE-AAC v2 (parametric stereo) 32k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
+          || bad "HE-AAC v2 (parametric stereo) 32k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
       done
       ;;
   esac
