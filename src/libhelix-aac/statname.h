@@ -82,6 +82,7 @@
 #define TNSFilter				STATNAME(TNSFilter)
 #define IMDCT					STATNAME(IMDCT)
 #define DownmixSpectra			STATNAME(DownmixSpectra)
+#define WriteDeferredPCM		STATNAME(WriteDeferredPCM)
 
 #define InitSBR					STATNAME(InitSBR)
 #define DecodeSBRBitstream		STATNAME(DecodeSBRBitstream)

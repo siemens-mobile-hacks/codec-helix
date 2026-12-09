@@ -144,6 +144,14 @@ if [ -n "$he_aac" ]; then
       && ok "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
       || bad "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
   done
+  # AAC-LC frames after SBR frames in one stream: the core output is then written at the end of the frame
+  ffmpeg -v error -y -f lavfi -i "sine=frequency=500:d=3" -ac 2 -ar 22050 -c:a aac -b:a 96k -f adts "$work/lc22.aac"
+  cat "$work/he1.aac" "$work/lc22.aac" > "$work/he1_lc.aac"
+  "$work/decode_file" aac whole "$work/he1_lc.aac" "$work/he1_lc.pcm" >/dev/null
+  "$work/decode_file" aac whole "$work/lc22.aac" "$work/lc22.pcm" >/dev/null
+  python3 -I -c "import numpy as np, sys; a = np.fromfile(sys.argv[1], '<i2'); b = np.fromfile(sys.argv[2], '<i2'); t = a[-len(b):]; sys.exit(0 if np.array_equal(t[len(b) // 5:], b[len(b) // 5:]) else 1)" \
+    "$work/he1_lc.pcm" "$work/lc22.pcm" \
+    && ok "AAC-LC frames after HE-AAC frames decode as on their own" || bad "AAC-LC frames after HE-AAC frames decode as on their own"
   mono_ref "$work/he1_ref.pcm" "$work/he1_mono_ref.pcm"
   for period in "" 7; do
     "$work/aac_mono" "$work/he1.aac" "$work/he1_mono$period.pcm" $period \

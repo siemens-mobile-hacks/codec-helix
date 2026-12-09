@@ -529,6 +529,45 @@ int DownmixSpectra(AACDecInfo *aacDecInfo)
 	return 0;
 }
 
+#ifdef AAC_ENABLE_SBR
+/* 16-bit output of channel ch (output channel chOut) of the element from its 32-bit samples in sbrWorkBuf; with
+ * AACSetDownmix a channel pair comes out mono: a mixed frame has channel 0 only, otherwise channel 1 writes the mean
+ * of both */
+static void WriteCorePCM(AACDecInfo *aacDecInfo, PSInfoBase *psi, int ch, int chOut, int pair, short *outbuf)
+{
+	int i;
+
+	if (aacDecInfo->downmix && pair) {
+		if (psi->overlapMixed) {
+			for (i = 0; i < AAC_MAX_NSAMPS; i++)
+				outbuf[i] = CLIPTOSHORT((psi->sbrWorkBuf[0][i] + RND_VAL) >> FBITS_OUT_IMDCT);
+		} else if (ch == 1) {
+			for (i = 0; i < AAC_MAX_NSAMPS; i++)
+				outbuf[i] = CLIPTOSHORT(((psi->sbrWorkBuf[0][i] >> 1) + (psi->sbrWorkBuf[1][i] >> 1) + RND_VAL) >> FBITS_OUT_IMDCT);
+		}
+		return;
+	}
+	outbuf += chOut;
+	for (i = 0; i < AAC_MAX_NSAMPS; i++) {
+		*outbuf = CLIPTOSHORT((psi->sbrWorkBuf[ch][i] + RND_VAL) >> FBITS_OUT_IMDCT);
+		outbuf += aacDecInfo->nChans;
+	}
+}
+
+/* end of a frame: the 16-bit output IMDCT left to SBR, if no SBR came in the frame after all */
+void WriteDeferredPCM(AACDecInfo *aacDecInfo, short *outbuf)
+{
+	int pair = aacDecInfo->pcmDeferred == 2;
+	int ch;
+
+	if (!aacDecInfo->sbrEnabled) {
+		for (ch = 0; ch < aacDecInfo->pcmDeferred; ch++)
+			WriteCorePCM(aacDecInfo, (PSInfoBase *)aacDecInfo->psInfoBase, ch, ch, pair, outbuf);
+	}
+	aacDecInfo->pcmDeferred = 0;
+}
+#endif
+
 /**************************************************************************************
  * Function:    IMDCT
  *
@@ -589,20 +628,14 @@ int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 	else if (icsInfo->winSequence == 3)
 		DecWindowOverlapLongStopNoClip(psi->coef[ch], psi->overlap[chOut], psi->sbrWorkBuf[ch], icsInfo->winShape, psi->prevWinShape[chOut]);
 
-	if (!aacDecInfo->sbrEnabled && aacDecInfo->downmix && aacDecInfo->currBlockID == AAC_ID_CPE) {
-		/* mono output: a mixed frame has channel 0 only, otherwise channel 1 writes the mean of both */
-		if (psi->overlapMixed) {
-			for (i = 0; i < AAC_MAX_NSAMPS; i++)
-				outbuf[i - chOut] = CLIPTOSHORT((psi->sbrWorkBuf[0][i] + RND_VAL) >> FBITS_OUT_IMDCT);
-		} else if (ch == 1) {
-			for (i = 0; i < AAC_MAX_NSAMPS; i++)
-				outbuf[i - chOut] = CLIPTOSHORT(((psi->sbrWorkBuf[0][i] >> 1) + (psi->sbrWorkBuf[1][i] >> 1) + RND_VAL) >> FBITS_OUT_IMDCT);
-		}
-	} else if (!aacDecInfo->sbrEnabled) {
-		for (i = 0; i < AAC_MAX_NSAMPS; i++) {
-			*outbuf = CLIPTOSHORT((psi->sbrWorkBuf[ch][i] + RND_VAL) >> FBITS_OUT_IMDCT);
-			outbuf += aacDecInfo->nChans;
-		}
+	if (!aacDecInfo->sbrEnabled) {
+		int pair = aacDecInfo->currBlockID == AAC_ID_CPE;
+		/* sbrEnabled is only known after the element: in a stream with SBR the output of SBR replaces this, so an
+		 * element covering all channels leaves it to the end of the frame (WriteDeferredPCM) */
+		if (aacDecInfo->sbrPresent && (pair ? 2 : 1) == aacDecInfo->nChans)
+			aacDecInfo->pcmDeferred = pair ? 2 : 1;
+		else
+			WriteCorePCM(aacDecInfo, psi, ch, chOut, pair, outbuf - chOut);
 	}
 
 	aacDecInfo->rawSampleBuf[ch] = psi->sbrWorkBuf[ch];

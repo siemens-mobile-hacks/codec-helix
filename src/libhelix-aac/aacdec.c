@@ -427,6 +427,7 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 	aacDecInfo->tnsUsed = 0;
 	aacDecInfo->pnsUsed = 0;
 	aacDecInfo->downmixFrame = 0;
+	aacDecInfo->pcmDeferred = 0;
 
 	bitOffset = 0;
 	baseChan = 0;
@@ -533,6 +534,11 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 		
 		baseChan += elementChans;
 	} while (aacDecInfo->currBlockID != AAC_ID_END);
+
+#ifdef AAC_ENABLE_SBR
+	if (aacDecInfo->pcmDeferred)
+		WriteDeferredPCM(aacDecInfo, outbuf);
+#endif
 
 	/* byte align after each raw_data_block */
 	if (bitOffset) {

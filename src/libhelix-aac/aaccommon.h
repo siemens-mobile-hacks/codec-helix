@@ -170,6 +170,7 @@ typedef struct _AACDecInfo {
 	int downmix;			/* AACSetDownmix: stereo elements decoded into mono output */
 	int downmixFrame;		/* the last frame had a stereo element decoded into mono */
 	int sbrPresent;			/* SBR seen in the stream: unlike sbrEnabled, not reset by every frame header */
+	int pcmDeferred;		/* channels of the element whose 16-bit core output waits for the end of the frame */
 	int sampRate;
 	int profile;
 	int format;
@@ -203,6 +204,7 @@ int PNS(AACDecInfo *aacDecInfo, int ch);
 int TNSFilter(AACDecInfo *aacDecInfo, int ch);
 int IMDCT(AACDecInfo *aacDecInfo, int ch, int chBase, short *outbuf);
 int DownmixSpectra(AACDecInfo *aacDecInfo);
+void WriteDeferredPCM(AACDecInfo *aacDecInfo, short *outbuf);
 
 /* SBR specific functions */
 int InitSBR(AACDecInfo *aacDecInfo);
