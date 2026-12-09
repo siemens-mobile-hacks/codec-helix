@@ -46,6 +46,10 @@
 #include "sbr.h"
 #include "assembly.h"
 
+#ifdef HELIX_AAC_ARM_ASM
+void QMFAnalysisConvReorder(const unsigned int *cTab16, const int *newest, int *tBuf);
+#endif
+
 /* PreMultiply64() table
  * format = Q30
  * reordered for sequential access
@@ -366,16 +370,24 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
 {
 	int n, y, shift, gbMask;
 	int *delayPtr, *tBuf;
+#ifndef HELIX_AAC_ARM_ASM
 	int *uBuf;
+#endif
 
 	/* use XBuf[128] as temp buffer for reordering */
+#ifndef HELIX_AAC_ARM_ASM
 	uBuf = XBuf;		/* first 64 samples */
+#endif
 	tBuf = XBuf + 64;	/* second 64 samples */
 
 	/* overwrite oldest PCM with new PCM
 	 * delay[n] has 1 GB after shifting (either << or >>)
 	 */
+#ifdef HELIX_AAC_ARM_ASM
+	delayPtr = delay + (*delayIdx + NUM_QMF_DELAY_BUFS - 1) * 32;
+#else
 	delayPtr = delay + (*delayIdx * 32);
+#endif
 	if (fBitsIn > FBITS_IN_QMFA) {
 		shift = MIN(fBitsIn - FBITS_IN_QMFA, 31);
 		for (n = 32; n != 0; n--) {
@@ -392,6 +404,14 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
 		}
 	}
 	
+#ifdef HELIX_AAC_ARM_ASM
+	if (*delayIdx > 0) {
+		int *src = delayPtr - 32, *dst = delay + (*delayIdx - 1) * 32;
+		for (n = 0; n < 32; n++)
+			dst[n] = src[n];
+	}
+	QMFAnalysisConvReorder(cTabA16, delayPtr - 1, tBuf);
+#else
 	QMFAnalysisConv((int *)cTabA, delay, *delayIdx, uBuf);
 	
 	/* uBuf has at least 2 GB right now (1 from clipping to Q(FBITS_IN_QMFA), one from
@@ -406,6 +426,7 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
     }
     tBuf[2*31 + 1] =  uBuf[32];
     tBuf[2*31 + 0] = -uBuf[33];
+#endif
 	
 	/* fast in-place DCT-IV - only need 2*qmfaBands output samples */
 	PreMultiply64(tBuf);	/* 2 GB in, 3 GB out */
@@ -461,6 +482,10 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
 // #endif
 // void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans);
 // #else
+#ifdef HELIX_AAC_ARM_ASM
+_Static_assert(FBITS_OUT_QMFS == 3, "sbrqmf_arm.S assumes FBITS_OUT_QMFS == 3");
+void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans);
+#else
 void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans)
 {
 	int k, dOff0, dOff1;
@@ -491,6 +516,7 @@ void QMFSynthesisConv(int *cPtr, int *delay, int dIdx, short *outbuf, int nChans
 		outbuf += nChans;
 	}
 }
+#endif
 //#endif
 
 #ifdef HELIX_AAC_ARMV5E
@@ -566,6 +592,9 @@ static void PreMultiplySynth(const int *inbuf, int *tLo, int qmfsBands)
 static __inline void StoreDelay(int *delay, int off, int v)
 {
 	delay[off] = v;
+#ifdef HELIX_AAC_ARM_ASM
+	delay[NUM_QMF_DELAY_BUFS*128 + off] = v;	/* the delay buffer is mirrored for sbrqmf_arm.S */
+#endif
 }
 
 /* PostMultiply64 of the DCT-IV halves at delay + dIdx*128 fused with the butterflies that write them back in place:
@@ -708,10 +737,18 @@ static void QMFSynthesisDCT(int *inbuf, int *delay, int dIdx, int qmfsBands)
 		b0 =  (*tBufHi++);
 		b1 = -(*tBufHi++);
 
+#ifdef HELIX_AAC_ARM_ASM
+		/* the delay buffer is mirrored for sbrqmf_arm.S */
+		delay[NUM_QMF_DELAY_BUFS*128 + dOff0] = delay[dOff0] = (b0 - a0);	dOff0++;
+		delay[NUM_QMF_DELAY_BUFS*128 + dOff0] = delay[dOff0] = (b1 - a1);	dOff0++;
+		delay[NUM_QMF_DELAY_BUFS*128 + dOff1] = delay[dOff1] = (b0 + a0);	dOff1++;
+		delay[NUM_QMF_DELAY_BUFS*128 + dOff1] = delay[dOff1] = (b1 + a1);	dOff1++;
+#else
 		delay[dOff0++] = (b0 - a0);
 		delay[dOff0++] = (b1 - a1);
 		delay[dOff1++] = (b0 + a0);
 		delay[dOff1++] = (b1 + a1);
+#endif
 	}
 
 #endif
@@ -722,7 +759,11 @@ void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *o
 	int dIdx = *delayIdx;
 
 	QMFSynthesisDCT(inbuf, delay, dIdx, qmfsBands);
+#ifdef HELIX_AAC_ARM_ASM
+	QMFSynthesisConv((int *)cTabS16, delay, dIdx, outbuf, nChans);
+#else
 	QMFSynthesisConv((int *)cTabS, delay, dIdx, outbuf, nChans);
+#endif
 
 	*delayIdx = (*delayIdx == NUM_QMF_DELAY_BUFS - 1 ? 0 : *delayIdx + 1);
 }

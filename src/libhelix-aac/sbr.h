@@ -98,8 +98,14 @@
 
 #define MAX_HUFF_BITS		20
 #define NUM_QMF_DELAY_BUFS	10
+#ifdef HELIX_AAC_ARM_ASM
+/* sbrqmf_arm.S: block q holds ring block (q + 1) % 10, so the 10 taps of a slot are contiguous */
+#define DELAY_SAMPS_QMFA	((2 * NUM_QMF_DELAY_BUFS - 1) * 32)
+#define DELAY_SAMPS_QMFS	(2 * NUM_QMF_DELAY_BUFS * 128)	/* mirrored for sbrqmf_arm.S */
+#else
 #define DELAY_SAMPS_QMFA	(NUM_QMF_DELAY_BUFS * 32)
 #define DELAY_SAMPS_QMFS	(NUM_QMF_DELAY_BUFS * 128)
+#endif
 
 /* additional external symbols to name-mangle for static linking */
 #define FFT32C							STATNAME(FFT32C)
@@ -135,6 +141,9 @@
 #define noiseTab						STATNAME(noiseTab)
 #define cTabA							STATNAME(cTabA)
 #define cTabS							STATNAME(cTabS)
+#define cTabS16							STATNAME(cTabS16)
+#define cTabA16							STATNAME(cTabA16)
+#define QMFAnalysisConvReorder			STATNAME(QMFAnalysisConvReorder)
 #define cos4sin4tab64_16				STATNAME(cos4sin4tab64_16)
 #define cos1sin1tab64_16				STATNAME(cos1sin1tab64_16)
 #define twidTabOdd32_16					STATNAME(twidTabOdd32_16)
@@ -382,6 +391,8 @@ extern const int log2Tab[65];
 extern const int noiseTab[512*2];
 extern const int cTabA[165];
 extern const int cTabS[640];
+extern const unsigned int cTabS16[320];
+extern const unsigned int cTabA16[160];
 extern const unsigned int cos4sin4tab64_16[48];
 extern const unsigned int cos1sin1tab64_16[34];
 extern const unsigned int twidTabOdd32_16[48];
