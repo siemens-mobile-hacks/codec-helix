@@ -340,10 +340,11 @@ static __inline Word64 MADD64(Word64 sum64, int x, int y)
 
 static inline int MULSHIFT32(int x, int y)
 {
-    int zlow;
-    /* before ARMv6 smull needs rdhi, rdlo and rm all different: both outputs early-clobber */
-    asm ("smull %0,%1,%2,%3" : "=&r" (zlow), "=&r" (y) : "r" (x), "1" (y) : "cc");
-    return y;
+    int zlow, zhigh;
+    /* before ARMv6 smull needs rdhi, rdlo and rm all different: both outputs early-clobber; y keeps its register,
+     * so the caller needs no copy of a multiplier it uses again */
+    asm ("smull %0,%1,%2,%3" : "=&r" (zlow), "=&r" (zhigh) : "r" (x), "r" (y));
+    return zhigh;
 }
 /*
 static inline short CLIPTOSHORT(int x) 
