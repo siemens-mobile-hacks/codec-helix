@@ -48,6 +48,9 @@
 #include "coder.h"
 #include "assembly.h"
 
+/* HELIX_MP3_ARM_ASM: polyphase_arm.S replaces this file */
+#ifndef HELIX_MP3_ARM_ASM
+
 /* input to Polyphase = Q(DQ_FRACBITS_OUT-2), gain 2 bits in convolution
  *  we also have the implicit bias of 2^15 to add back, so net fraction bits = 
  *    DQ_FRACBITS_OUT - 2 - 2 - 15
@@ -293,3 +296,5 @@ void PolyphaseStereo(short *pcm, int *vbuf, const int *coefBase)
 		pcm += 2;
 	}
 }
+
+#endif
