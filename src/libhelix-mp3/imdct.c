@@ -72,6 +72,11 @@
 // a little bit faster in RAM (< 1 ms per block)
 static void AntiAlias(int *x, int nBfly)
 {
+#ifdef HELIX_MP3_ARM_ASM
+	if (nBfly > 0)
+		AntiAliasFast(x, nBfly);
+	return;
+#endif
 	int k, a0, b0, c0, c1;
 	const int *c;
 

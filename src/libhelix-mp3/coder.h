@@ -117,6 +117,7 @@
 #define	c18					STATNAME(c18)
 #define	fastWin36			STATNAME(fastWin36)
 #define IMDCT36Fast			STATNAME(IMDCT36Fast)
+#define AntiAliasFast		STATNAME(AntiAliasFast)
 
 #define	huffTable			STATNAME(huffTable)
 #define	huffTabOffset		STATNAME(huffTabOffset)
@@ -284,6 +285,7 @@ void FDCT32Fast(int *buf, int *dest, int offset, int oddBlock);	/* dct32_arm.S, 
 
 /* imdct_arm.S: IMDCT36 of imdct.c for long blocks with window type 0 and gb >= 7 */
 int IMDCT36Fast(int *xCurr, int *xPrev, int *y, int blockIdx);
+void AntiAliasFast(int *x, int nBfly);	/* AntiAlias of imdct.c, nBfly > 0 */
 
 /* hufftabs.c */
 extern const HuffTabLookup huffTabLookup[HUFF_PAIRTABS];

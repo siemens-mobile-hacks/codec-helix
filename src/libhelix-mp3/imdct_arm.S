@@ -2,9 +2,11 @@
 /*
  * IMDCT36 of imdct.c for ARMv5TE in its common case: long blocks with window type 0 before and now, and at least 7
  * guard bits (no input scaling); the same arithmetic as the C version, including the frequency inversion of
- * FreqInvertRescale for odd blocks. Every smull keeps RdHi, RdLo and Rm apart, as ARMv5 requires.
+ * FreqInvertRescale for odd blocks, and AntiAlias of imdct.c. Every smull keeps RdHi, RdLo and Rm apart, as ARMv5
+ * requires.
  *
  * int IMDCT36Fast(int *xCurr, int *xPrev, int *y, int blockIdx): returns mOut
+ * void AntiAliasFast(int *x, int nBfly), nBfly > 0
  */
 	.syntax unified
 	.arm
@@ -132,6 +134,41 @@
 	str		r6, [r1, #(NBANDS_BYTES * \i)]
 	str		r8, [r1, #(NBANDS_BYTES * (17 - \i))]
 	.endm
+
+	/* butterfly i of AntiAlias: x[-1 - i] and x[i] with csa[i] */
+	.macro ABFLY i
+	ldmia	r2!, {r4, r5}					/* c0, c1 */
+	ldr		r6, [r0, #(-4 * (1 + \i))]		/* a0 */
+	ldr		r7, [r0, #(4 * \i)]				/* b0 */
+	smull	r8, r9, r4, r6
+	smull	r8, r10, r5, r7
+	smull	r8, r11, r4, r7
+	smull	r8, lr, r5, r6
+	sub		r9, r9, r10
+	add		r11, r11, lr
+	mov		r9, r9, lsl #1
+	mov		r11, r11, lsl #1
+	str		r9, [r0, #(-4 * (1 + \i))]
+	str		r11, [r0, #(4 * \i)]
+	.endm
+
+/* void AntiAliasFast(int *x, int nBfly): AntiAlias of imdct.c, nBfly > 0 */
+	.global xmp3_AntiAliasFast
+	.type xmp3_AntiAliasFast, %function
+xmp3_AntiAliasFast:
+	stmfd	sp!, {r4-r11, lr}
+	ldr		r3, =xmp3_csa
+1:
+	add		r0, r0, #(18 * 4)
+	mov		r2, r3
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7
+	ABFLY	\i
+	.endr
+	subs	r1, r1, #1
+	bne		1b
+	ldmfd	sp!, {r4-r11, pc}
+	.ltorg
+	.size xmp3_AntiAliasFast, . - xmp3_AntiAliasFast
 
 	.global xmp3_IMDCT36Fast
 	.type xmp3_IMDCT36Fast, %function
