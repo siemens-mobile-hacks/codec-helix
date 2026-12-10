@@ -1,11 +1,12 @@
 """Compare two 16-bit little-endian interleaved PCM files.
 
-  compare_pcm.py ref.pcm out.pcm channels min_snr_db [--rate HZ] [--channel N] [--identical-prefix]
+  compare_pcm.py ref.pcm out.pcm channels min_snr_db [--rate HZ] [--channel N] [--identical-prefix] [--lowpass HZ]
 
 The output is aligned to the reference by cross-correlation (decoder delay
 and encoder padding differ between decoders). Exit 0 if the worst 1-second
 block is at least min_snr_db, or, with --identical-prefix, if the common
-part is bit-identical. Compares channel N (default 0). Prints the lag, the overall SNR and the worst block.
+part is bit-identical. Compares channel N (default 0), with --lowpass only below HZ. Prints the lag, the overall SNR and
+the worst block.
 """
 import sys
 import numpy as np
@@ -17,6 +18,11 @@ def main():
     ref = np.fromfile(ref_path, dtype="<i2").astype(np.float64)[c::ch]
     out = np.fromfile(out_path, dtype="<i2").astype(np.float64)[c::ch]
     rate = int(sys.argv[sys.argv.index("--rate") + 1]) if "--rate" in sys.argv else 44100
+    if "--lowpass" in sys.argv:
+        # filter before the alignment: the lag must come from the compared band
+        cut = float(sys.argv[sys.argv.index("--lowpass") + 1])
+        ref = np.fft.irfft(np.fft.rfft(ref) * (np.fft.rfftfreq(len(ref), 1 / rate) < cut), len(ref))
+        out = np.fft.irfft(np.fft.rfft(out) * (np.fft.rfftfreq(len(out), 1 / rate) < cut), len(out))
     seg = slice(min(len(ref), 5 * rate), min(len(ref), 5 * rate) + 4096)
     best = None
     for lag in range(-4096, 4097):

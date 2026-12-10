@@ -120,6 +120,14 @@
 #define RatioPowInv						STATNAME(RatioPowInv)
 #define SqrtFix							STATNAME(SqrtFix)
 #define QMFAnalysis						STATNAME(QMFAnalysis)
+#define QMFAnalysisLP					STATNAME(QMFAnalysisLP)
+#define QMFSynthesisLP					STATNAME(QMFSynthesisLP)
+#define sbrLPAnaTw						STATNAME(sbrLPAnaTw)
+#define sbrLPAnaTw_16					STATNAME(sbrLPAnaTw_16)
+#define sbrLPSynTw1						STATNAME(sbrLPSynTw1)
+#define sbrLPSynTw2						STATNAME(sbrLPSynTw2)
+#define sbrLPSynTw1_16					STATNAME(sbrLPSynTw1_16)
+#define sbrLPSynTw2_16					STATNAME(sbrLPSynTw2_16)
 #define QMFSynthesis					STATNAME(QMFSynthesis)
 #define QMFSynthesisStereo				STATNAME(QMFSynthesisStereo)
 #define QMFSynthesisConvStereo			STATNAME(QMFSynthesisConvStereo)
@@ -337,6 +345,14 @@ typedef struct _PSInfoSBR {
 	int                   gLimBuf[MAX_QMF_BANDS];
 	int                   gLimFbits[MAX_QMF_BANDS];
 
+#ifdef HELIX_AAC_SBR_LP
+	int                   lowPower;		/* low power (real-valued) SBR for this block (channel pairs) */
+	int                   degreeAlias[64];			/* Q30, per QMF band (3GPP TS 26.410 lppTransposer) */
+	unsigned char         aliasReduce[MAX_QMF_BANDS];	/* no sinusoid in the envelope band of this QMF band */
+	int                   sinesLP;					/* sinusoids in the current envelope */
+	int                   gNrgMant[MAX_QMF_BANDS];	/* boosted energy gain = gNrgMant * 2^gNrgExp */
+	int                   gNrgExp[MAX_QMF_BANDS];
+#endif
 	int                   gFiltLast[MAX_QMF_BANDS];
 	int                   qFiltLast[MAX_QMF_BANDS];
 
@@ -377,6 +393,20 @@ int SqrtFix(int x, int fBitsIn, int *fBitsOut);
 /* sbrqmf.c */
 int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands);
 void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans);
+#ifdef HELIX_AAC_SBR_LP
+int QMFAnalysisLP(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands);
+void QMFSynthesisLP(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans);
+
+/* sbrlptabs.c */
+extern const int sbrLPAnaTw[32][2];
+extern const int sbrLPSynTw1[33][2];
+extern const int sbrLPSynTw2[33][2];
+#ifdef HELIX_AAC_ARMV5E
+extern const unsigned int sbrLPAnaTw_16[32];
+extern const unsigned int sbrLPSynTw1_16[33];
+extern const unsigned int sbrLPSynTw2_16[33];
+#endif
+#endif
 void QMFSynthesisStereo(int *inL, int *inR, int *delayL, int *delayIdxL, int *delayR, int *delayIdxR, int qmfsBands, short *outbuf);
 
 /* sbrside.c */

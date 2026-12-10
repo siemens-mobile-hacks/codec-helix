@@ -141,6 +141,42 @@ void CVKernel1(int *XBuf, int *accBuf)
 }
 #endif
 
+#ifdef HELIX_AAC_SBR_LP
+/* CVKernel1 for low power SBR: real samples, IM{XBuf} = 0 */
+static void CVKernel1LP(int *XBuf, int *accBuf)
+{
+	U64 p01re, p12re, p11re, p22re;
+	int n, x0, x1;
+
+	x0 = XBuf[0];
+	XBuf += (2*64);
+	x1 = XBuf[0];
+	XBuf += (2*64);
+
+	p01re.w64 = p11re.w64 = 0;
+	p12re.w64 = MADD64(0, x1, x0);
+	p22re.w64 = MADD64(0, x0, x0);
+	for (n = (NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6); n != 0; n--) {
+		x0 = x1;
+		x1 = XBuf[0];
+		p01re.w64 = MADD64(p01re.w64, x1, x0);
+		p11re.w64 = MADD64(p11re.w64, x0, x0);
+		XBuf += (2*64);
+	}
+	p12re.w64 += p01re.w64;
+	p12re.w64 = MADD64(p12re.w64, x1, -x0);
+	p22re.w64 += p11re.w64;
+	p22re.w64 = MADD64(p22re.w64, x0, -x0);
+
+	accBuf[0]  = p01re.r.lo32;	accBuf[1]  = p01re.r.hi32;
+	accBuf[2]  = 0;				accBuf[3]  = 0;
+	accBuf[4]  = p11re.r.lo32;	accBuf[5]  = p11re.r.hi32;
+	accBuf[6]  = p12re.r.lo32;	accBuf[7]  = p12re.r.hi32;
+	accBuf[8]  = 0;				accBuf[9]  = 0;
+	accBuf[10] = p22re.r.lo32;	accBuf[11] = p22re.r.hi32;
+}
+#endif
+
 /**************************************************************************************
  * Function:    CalcCovariance1
  *
@@ -157,12 +193,19 @@ void CVKernel1(int *XBuf, int *accBuf)
  *
  * Notes:       outputs are normalized to have 1 GB (sign in at least top 2 bits)
  **************************************************************************************/
-static int CalcCovariance1(int *XBuf, int *p01reN, int *p01imN, int *p12reN, int *p12imN, int *p11reN, int *p22reN)
+static int CalcCovariance1(int *XBuf, int *p01reN, int *p01imN, int *p12reN, int *p12imN, int *p11reN, int *p22reN, int lp)
 {
 	int accBuf[2*6];
 	int n, z, s, loShift, hiShift, gbMask;
 	U64 p01re, p01im, p12re, p12im, p11re, p22re;
 
+#ifdef HELIX_AAC_SBR_LP
+	if (lp)
+		CVKernel1LP(XBuf, accBuf);
+	else
+#else
+	(void)lp;
+#endif
 	CVKernel1(XBuf, accBuf);
 	p01re.r.lo32 = accBuf[0];	p01re.r.hi32 = accBuf[1];
 	p01im.r.lo32 = accBuf[2];	p01im.r.hi32 = accBuf[3];
@@ -281,6 +324,32 @@ void CVKernel2(int *XBuf, int *accBuf)
 }
 #endif
 
+#ifdef HELIX_AAC_SBR_LP
+/* CVKernel2 for low power SBR: real samples, IM{XBuf} = 0 */
+static void CVKernel2LP(int *XBuf, int *accBuf)
+{
+	U64 p02re;
+	int n, x0, x1, x2;
+
+	p02re.w64 = 0;
+	x0 = XBuf[0];
+	XBuf += (2*64);
+	x1 = XBuf[0];
+	XBuf += (2*64);
+	for (n = (NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6); n != 0; n--) {
+		x2 = XBuf[0];
+		p02re.w64 = MADD64(p02re.w64, x2, x0);
+		x0 = x1;
+		x1 = x2;
+		XBuf += (2*64);
+	}
+	accBuf[0] = p02re.r.lo32;
+	accBuf[1] = p02re.r.hi32;
+	accBuf[2] = 0;
+	accBuf[3] = 0;
+}
+#endif
+
 /**************************************************************************************
  * Function:    CalcCovariance2
  *
@@ -296,12 +365,19 @@ void CVKernel2(int *XBuf, int *accBuf)
  *
  * Notes:       outputs are normalized to have 1 GB (sign in at least top 2 bits)
  **************************************************************************************/
-static int CalcCovariance2(int *XBuf, int *p02reN, int *p02imN)
+static int CalcCovariance2(int *XBuf, int *p02reN, int *p02imN, int lp)
 {
 	U64 p02re, p02im;
 	int n, z, s, loShift, hiShift, gbMask;
 	int accBuf[2*2];
 
+#ifdef HELIX_AAC_SBR_LP
+	if (lp)
+		CVKernel2LP(XBuf, accBuf);
+	else
+#else
+	(void)lp;
+#endif
 	CVKernel2(XBuf, accBuf);
 	p02re.r.lo32 = accBuf[0];
 	p02re.r.hi32 = accBuf[1];
@@ -362,7 +438,8 @@ static int CalcCovariance2(int *XBuf, int *p02reN, int *p02imN)
  *              if the comples coefficients have magnitude >= 4.0, they are all
  *                set to 0 (see spec)
  **************************************************************************************/
-static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, int gb)
+/* k1: low power SBR only (real samples): the reflection coefficient -p01re / p11re in Q30, clipped to [-1, 1] */
+static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, int *k1, int gb)
 {
 	int zFlag, n1, n2, nd, d, dInv, tre, tim;
 	int p01re, p01im, p02re, p02im, p12re, p12im, p11re, p22re;
@@ -382,8 +459,8 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
 	}
 	
 	/* calculate covariance elements */
-	n1 = CalcCovariance1(XBuf, &p01re, &p01im, &p12re, &p12im, &p11re, &p22re);
-	n2 = CalcCovariance2(XBuf, &p02re, &p02im);
+	n1 = CalcCovariance1(XBuf, &p01re, &p01im, &p12re, &p12im, &p11re, &p22re, k1 != 0);
+	n2 = CalcCovariance2(XBuf, &p02re, &p02im, k1 != 0);
 
 	/* normalize everything to larger power of 2 scalefactor, call it n1 */
 	if (n1 < n2) {
@@ -432,6 +509,15 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
 			*a1re = tre << (FBITS_LPCOEFS - 28 + nd);	/* i.e. convert Q(28 - nd) to Q(29) */
 			*a1im = tim << (FBITS_LPCOEFS - 28 + nd);
 		}
+	}
+
+	if (k1) {
+		if (p11re <= 0)
+			*k1 = 0;
+		else if (FASTABS(p01re) >= p11re)
+			*k1 = (p01re > 0 ? -(1 << 30) : (1 << 30));
+		else
+			*k1 = -MULSHIFT32(p01re, InvRNormalized(p11re << (CLZ(p11re) - 1))) << (CLZ(p11re) - 1 + 2);
 	}
 
 	if (p11re) {
@@ -518,6 +604,85 @@ static int PatchSlots(const int *XBufLo, int *XBufHi, int n, int a0re, int a0im,
 	return gbMask;
 }
 
+#ifdef HELIX_AAC_SBR_LP
+/* PatchSlots for low power SBR: real samples and coefficients (IM{XBuf} stays 0) */
+static int PatchSlotsLP(const int *XBufLo, int *XBufHi, int n, int a0, int a1)
+{
+	int x2 = XBufLo[-2*128], x1 = XBufLo[-128];
+	int gbMask = 0;
+
+	for (; n > 0; n--) {
+		int acc = MULSHIFT32(x2, a1) + MULSHIFT32(x1, a0);
+
+		x2 = x1;
+		x1 = XBufLo[0];
+		XBufLo += (64*2);
+		CLIP_2N_SHIFT30(acc, 4);
+		acc += x1;
+		XBufHi[0] = acc;
+		XBufHi += (64*2);
+		gbMask |= FASTABS(acc);
+	}
+	return gbMask;
+}
+
+/**************************************************************************************
+ * Function:    CalcLPCoefsLP
+ *
+ * Description: low power SBR: real LPC coefficients of every source band of the patches (calculated once),
+ *                and the degree of aliasing of these bands (3GPP TS 26.410 lppTransposer)
+ *
+ * Outputs:     a0, a1 per source band (Q29), psi->degreeAlias of the source bands (Q30)
+ **************************************************************************************/
+static void CalcLPCoefsLP(PSInfoSBR *psi, SBRFreq *sbrFreq, int *a0, int *a1, int gb)
+{
+	int p, lb, hb, k1, k1Below, k1Below2, deg, a0im, a1im;
+
+	lb = 64;
+	hb = 0;
+	for (p = 0; p < sbrFreq->numPatches; p++) {
+		lb = MIN(lb, sbrFreq->patchStartSubband[p]);
+		hb = MAX(hb, sbrFreq->patchStartSubband[p] + sbrFreq->patchNumSubbands[p]);
+	}
+	for (p = 0; p < 64; p++)
+		psi->degreeAlias[p] = 0;
+
+	k1Below = k1Below2 = 0;
+	for (p = lb; p < hb; p++) {
+		CalcLPCoefs(psi->XBuf[0][p], &a0[p], &a0im, &a1[p], &a1im, &k1, gb);
+		if (p > 1) {
+			deg = (1 << 30) - (MULSHIFT32(k1Below, k1Below) << 2);	/* 1 - k1Below^2 */
+			/* even bands alias with k1 < 0, odd bands with k1 > 0 */
+			if ((p & 1) == 0 ? k1 < 0 : k1 > 0) {
+				int below = ((p & 1) == 0 ? k1Below < 0 : k1Below > 0);
+				int below2 = ((p & 1) == 0 ? k1Below2 > 0 : k1Below2 < 0);
+
+				if (below) {
+					psi->degreeAlias[p] = (1 << 30);
+					if (below2)
+						psi->degreeAlias[p - 1] = deg;
+				} else if (below2) {
+					psi->degreeAlias[p] = deg;
+				}
+			}
+		}
+		k1Below2 = k1Below;
+		k1Below = k1;
+	}
+}
+#endif
+
+/* PatchSlots, or PatchSlotsLP for low power SBR (real samples and coefficients) */
+static int PatchSlotsSBR(PSInfoSBR *psi, const int *XBufLo, int *XBufHi, int n, int a0re, int a0im, int a1re, int a1im)
+{
+#ifdef HELIX_AAC_SBR_LP
+	if (psi->lowPower)
+		return PatchSlotsLP(XBufLo, XBufHi, n, a0re, a1re);
+#endif
+	(void)psi;
+	return PatchSlots(XBufLo, XBufHi, n, a0re, a0im, a1re, a1im);
+}
+
 /**************************************************************************************
  * Function:    GenerateHighFreq
  *
@@ -574,6 +739,12 @@ void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRCha
 	
 	gbMask = (sbrChan->gbMask[0] | sbrChan->gbMask[1]);	/* older 32 | newer 8 */
 	gb = CLZ(gbMask) - 1;
+#ifdef HELIX_AAC_SBR_LP
+	int lpA0[64], lpA1[64];
+
+	if (psi->lowPower)
+		CalcLPCoefsLP(psi, sbrFreq, lpA0, lpA1, gb);
+#endif
 
 	for (currPatch = 0; currPatch < sbrFreq->numPatches; currPatch++) {
 		for (x = 0; x < sbrFreq->patchNumSubbands[currPatch]; x++) {
@@ -586,8 +757,19 @@ void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRCha
 		
 			p = sbrFreq->patchStartSubband[currPatch] + x;	/* low QMF band */
 			XBufHi = psi->XBuf[iStart][k];
+#ifdef HELIX_AAC_SBR_LP
+			if (psi->lowPower)
+				psi->degreeAlias[k] = (x == 0 ? 0 : psi->degreeAlias[p]);
+#endif
 			if (bw) {
-				CalcLPCoefs(psi->XBuf[0][p], &a0re, &a0im, &a1re, &a1im, gb);
+#ifdef HELIX_AAC_SBR_LP
+				if (psi->lowPower) {
+					a0re = lpA0[p];
+					a1re = lpA1[p];
+					a0im = a1im = 0;
+				} else
+#endif
+				CalcLPCoefs(psi->XBuf[0][p], &a0re, &a0im, &a1re, &a1im, 0, gb);
 
 				a0re = MULSHIFT32(bw, a0re);	/* Q31 * Q29 = Q28 */
 				a0im = MULSHIFT32(bw, a0im);
@@ -597,10 +779,12 @@ void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRCha
 				/* the guard bit masks of slots before and from 32 are kept apart */
 				i = MIN(iEnd, 32);
 				if (iStart < i)
-					sbrChan->gbMask[0] |= PatchSlots(psi->XBuf[iStart][p], XBufHi, i - iStart, a0re, a0im, a1re, a1im);
+					sbrChan->gbMask[0] |= PatchSlotsSBR(psi, psi->XBuf[iStart][p], XBufHi, i - iStart,
+						a0re, a0im, a1re, a1im);
 				i = MAX(iStart, 32);
 				if (i < iEnd)
-					sbrChan->gbMask[1] |= PatchSlots(psi->XBuf[i][p], psi->XBuf[i][k], iEnd - i, a0re, a0im, a1re, a1im);
+					sbrChan->gbMask[1] |= PatchSlotsSBR(psi, psi->XBuf[i][p], psi->XBuf[i][k], iEnd - i,
+						a0re, a0im, a1re, a1im);
 			} else {
 				XBufLo = (int *)psi->XBuf[iStart][p];
 				for (i = iStart; i < iEnd; i++) {

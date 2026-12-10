@@ -288,6 +288,13 @@ static void SynthesizeSlot(AACDecInfo *aacDecInfo, PSInfoSBR *psi, int psApply, 
 	(void)aacDecInfo;
 	(void)psApply;
 #endif
+#ifdef HELIX_AAC_SBR_LP
+	if (psi->lowPower) {
+		QMFSynthesisLP(psi->XBuf[l + HF_ADJ][0], psi->delayQMFS[chIdx], &(psi->delayIdxQMFS[chIdx]), qmfsBands,
+			outptr, outStride);
+		return;
+	}
+#endif
 	QMFSynthesis(psi->XBuf[l + HF_ADJ][0], psi->delayQMFS[chIdx], &(psi->delayIdxQMFS[chIdx]), qmfsBands, outptr, outStride);
 }
 
@@ -326,6 +333,12 @@ static void MixSlot(PSInfoSBR *psi, int *mix, int *mixBands, int chBase, int ch,
 	}
 	for (k = 0; k < 2*qmfsBands; k++)
 		m[k] += x[k] >> 1;
+#ifdef HELIX_AAC_SBR_LP
+	if (psi->lowPower) {
+		QMFSynthesisLP(m, psi->delayQMFS[chBase], &(psi->delayIdxQMFS[chBase]), MAX(qmfsBands, mixBands[l]), outptr, 1);
+		return;
+	}
+#endif
 	QMFSynthesis(m, psi->delayQMFS[chBase], &(psi->delayIdxQMFS[chBase]), MAX(qmfsBands, mixBands[l]), outptr, 1);
 }
 
@@ -398,6 +411,10 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 	}
 
 	outStride = aacDecInfo->nChans;
+#ifdef HELIX_AAC_SBR_LP
+	/* 3GPP TS 26.410 sbr_dec: low power SBR for channel pairs, high quality for single channels (and PS) */
+	psi->lowPower = (chBlock == 2);
+#endif
 	/* AACSetDownmix: mono output of a channel pair, one synthesis QMF */
 	mixOut = chBlock == 2 && aacDecInfo->downmix && aacDecInfo->sbrMixBuf;
 	if (chBlock == 2 && mixOut != psi->synthMixed)
@@ -436,6 +453,12 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 		/* step 1 - analysis QMF */
 		qmfaBands = sbrFreq->kStart;
 		for (l = 0; l < 32; l++) {
+#ifdef HELIX_AAC_SBR_LP
+			if (psi->lowPower)
+				gbMask = QMFAnalysisLP(inbuf + l*32, psi->delayQMFA[chBase + ch], psi->XBuf[l + HF_GEN][0],
+					aacDecInfo->rawSampleFBits, &(psi->delayIdxQMFA[chBase + ch]), qmfaBands);
+			else
+#endif
 			gbMask = QMFAnalysis(inbuf + l*32, psi->delayQMFA[chBase + ch], psi->XBuf[l + HF_GEN][0], 
 				aacDecInfo->rawSampleFBits, &(psi->delayIdxQMFA[chBase + ch]), qmfaBands);
 

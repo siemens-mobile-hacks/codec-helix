@@ -46,6 +46,12 @@
 #include "sbr.h"
 #include "assembly.h"
 
+#ifdef HELIX_AAC_SBR_LP
+#define LOW_POWER(psi)	((psi)->lowPower)
+#else
+#define LOW_POWER(psi)	0
+#endif
+
 /* invBandTab[i] = 1.0 / (i + 1), Q31 */
 static const int invBandTab[64] PROGMEM = {
 	0x7fffffff, 0x40000000, 0x2aaaaaab, 0x20000000, 0x1999999a, 0x15555555, 0x12492492, 0x10000000, 
@@ -99,12 +105,20 @@ static void EstimateEnvelope(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid
 		for (m = 0; m < sbrFreq->numQMFBands; m++) {
 			eCurr.w64 = 0;
 			XBuf = psi->XBuf[iStart][sbrFreq->kStart + m];
-			for (i = iStart; i < iEnd; i++) {
-				/* scale to int before calculating power (precision not critical, and avoids overflow) */
-				xre = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += 1;
-				xim = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += (2*64 - 1);
-				eCurr.w64 = MADD64(eCurr.w64, xre, xre);
-				eCurr.w64 = MADD64(eCurr.w64, xim, xim);
+			if (LOW_POWER(psi)) {
+				/* real samples (IM{XBuf} = 0) */
+				for (i = iStart; i < iEnd; i++) {
+					xre = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += 2*64;
+					eCurr.w64 = MADD64(eCurr.w64, xre, xre);
+				}
+			} else {
+				for (i = iStart; i < iEnd; i++) {
+					/* scale to int before calculating power (precision not critical, and avoids overflow) */
+					xre = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += 1;
+					xim = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += (2*64 - 1);
+					eCurr.w64 = MADD64(eCurr.w64, xre, xre);
+					eCurr.w64 = MADD64(eCurr.w64, xim, xim);
+				}
 			}
 
 			/* eCurr.w64 is now Q(64 - 2*FBITS_OUT_QMFA) (64-bit word)
@@ -124,7 +138,7 @@ static void EstimateEnvelope(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid
 
 			invFact = invBandTab[(iEnd - iStart)-1];
 			psi->eCurr[m] = MULSHIFT32(t, invFact);
-			psi->eCurrExp[m] = nScale + 1;	/* +1 for invFact = Q31 */
+			psi->eCurrExp[m] = nScale + 1 + LOW_POWER(psi);	/* +1 invFact = Q31, +1 real samples */
 			if (psi->eCurrExp[m] > expMax)
 				expMax = psi->eCurrExp[m];
 		}
@@ -135,11 +149,18 @@ static void EstimateEnvelope(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid
 			eCurr.w64 = 0;
 			for (i = iStart; i < iEnd; i++) {
 				XBuf = psi->XBuf[i][mStart];
-				for (m = mStart; m < mEnd; m++) {
-					xre = (*XBuf++) >> FBITS_OUT_QMFA;
-					xim = (*XBuf++) >> FBITS_OUT_QMFA;
-					eCurr.w64 = MADD64(eCurr.w64, xre, xre);
-					eCurr.w64 = MADD64(eCurr.w64, xim, xim);
+				if (LOW_POWER(psi)) {
+					for (m = mStart; m < mEnd; m++) {
+						xre = XBuf[0] >> FBITS_OUT_QMFA;	XBuf += 2;
+						eCurr.w64 = MADD64(eCurr.w64, xre, xre);
+					}
+				} else {
+					for (m = mStart; m < mEnd; m++) {
+						xre = (*XBuf++) >> FBITS_OUT_QMFA;
+						xim = (*XBuf++) >> FBITS_OUT_QMFA;
+						eCurr.w64 = MADD64(eCurr.w64, xre, xre);
+						eCurr.w64 = MADD64(eCurr.w64, xim, xim);
+					}
 				}
 			}
 
@@ -161,7 +182,7 @@ static void EstimateEnvelope(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid
 
 			for (m = mStart; m < mEnd; m++) {
 				psi->eCurr[m - sbrFreq->kStart] = t;
-				psi->eCurrExp[m - sbrFreq->kStart] = nScale + 1;	/* +1 for invFact = Q31 */
+				psi->eCurrExp[m - sbrFreq->kStart] = nScale + 1 + LOW_POWER(psi);	/* as above */
 			}
 			if (psi->eCurrExp[mStart - sbrFreq->kStart] > expMax)
 				expMax = psi->eCurrExp[mStart - sbrFreq->kStart];
@@ -383,6 +404,9 @@ static void CalcComponentGains(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFre
 			psi->sBand++;
 			psi->sMapped = GetSMapped(sbrGrid, sbrFreq, sbrChan, env, psi->sBand, psi->la);
 		}
+#ifdef HELIX_AAC_SBR_LP
+		psi->aliasReduce[m] = (psi->sMapped == 0);
+#endif
 
 		/* get sIndexMapped for this QMF subband */
 		sIndexMapped = 0;
@@ -486,6 +510,159 @@ static void CalcComponentGains(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFre
 	}
 }
 
+/* envelope gain (energy, Q(fbits)) --> gLimBoost (amplitude, Q(FBITS_GLIM_BOOST)) */
+static int GainLimBoost(int q, int fbits)
+{
+	int r, z;
+
+	r = SqrtFix(q, fbits, &z);
+	z -= FBITS_GLIM_BOOST;
+	if (z >= 0)
+		return r >> MIN(z, 31);
+	z = MIN(30, -z);
+	CLIP_2N_SHIFT30(r, z);
+	return r;
+}
+
+#ifdef HELIX_AAC_SBR_LP
+/* positive numbers m * 2^e with m = 0 or m in [2^29, 2^30) for the low power SBR aliasing reduction */
+typedef struct _PFloat {
+	int m;
+	int e;
+} PFloat;
+
+static PFloat PFNorm(int m, int e)
+{
+	PFloat r = {0, 0};
+	int z;
+
+	if (m <= 0)
+		return r;
+	z = CLZ(m) - 2;
+	r.m = (z >= 0 ? m << z : m >> -z);
+	r.e = e - z;
+	return r;
+}
+
+static PFloat PFMul(PFloat a, PFloat b)
+{
+	PFloat r = {0, 0};
+
+	if (a.m == 0 || b.m == 0)
+		return r;
+	return PFNorm(MULSHIFT32(a.m, b.m), a.e + b.e + 32);
+}
+
+static PFloat PFAdd(PFloat a, PFloat b)
+{
+	int d;
+
+	if (a.m == 0)
+		return b;
+	if (b.m == 0)
+		return a;
+	if (a.e < b.e) {
+		PFloat t = a;
+		a = b;
+		b = t;
+	}
+	d = a.e - b.e;
+	return PFNorm(a.m + (d < 31 ? b.m >> d : 0), a.e);
+}
+
+/* a / b, 0 for b = 0 (3GPP TS 26.410 divides by b + EPS, and a is 0 whenever b is) */
+static PFloat PFDiv(PFloat a, PFloat b)
+{
+	PFloat r = {0, 0};
+
+	if (a.m == 0 || b.m == 0)
+		return r;
+	return PFNorm(MULSHIFT32(a.m, InvRNormalized(b.m << 1)), a.e - b.e - 27);
+}
+
+/* a * alpha, alpha = Q30 in [0, 1] */
+static PFloat PFScale(PFloat a, int alpha)
+{
+	PFloat r = {0, 0};
+
+	if (a.m == 0 || alpha == 0)
+		return r;
+	return PFNorm(MULSHIFT32(a.m, alpha), a.e + 2);
+}
+
+/**************************************************************************************
+ * Function:    AliasingReductionLP
+ *
+ * Description: low power SBR: equalize the gains of groups of bands with aliasing, keeping their energy
+ *                (3GPP TS 26.410 aliasingReduction)
+ *
+ * Inputs:      boosted energy gains (gNrgMant, gNrgExp), current energies (eCurr, eCurrExp),
+ *              degreeAlias and aliasReduce of the QMF bands from kStart
+ **************************************************************************************/
+static void AliasingReductionLP(PSInfoSBR *psi, SBRFreq *sbrFreq)
+{
+	int k, n, group, numGroups, grouping, index;
+	int groupVector[MAX_QMF_BANDS + 1];
+	const int *degreeAlias = psi->degreeAlias + sbrFreq->kStart;
+
+	n = sbrFreq->numQMFBands;
+	grouping = index = 0;
+	for (k = 0; k < n - 1; k++) {
+		if (degreeAlias[k + 1] != 0 && psi->aliasReduce[k]) {
+			if (grouping == 0) {
+				groupVector[index++] = k;
+				grouping = 1;
+			} else if (groupVector[index - 1] + 3 == k) {
+				groupVector[index++] = k + 1;
+				grouping = 0;
+			}
+		} else if (grouping) {
+			groupVector[index++] = (psi->aliasReduce[k] ? k + 1 : k);
+			grouping = 0;
+		}
+	}
+	if (grouping)
+		groupVector[index++] = n;
+	numGroups = index >> 1;
+
+	for (group = 0; group < numGroups; group++) {
+		int start = groupVector[2*group], stop = groupVector[2*group + 1];
+		PFloat nrgOrig = {0, 0}, nrgAmp = {0, 0}, nrgMod = {0, 0}, groupGain, compensation;
+
+		for (k = start; k < stop; k++) {
+			PFloat e = PFNorm(psi->eCurr[k], psi->eCurrExp[k]);
+			PFloat g = {psi->gNrgMant[k], psi->gNrgExp[k]};
+
+			nrgOrig = PFAdd(nrgOrig, e);
+			nrgAmp = PFAdd(nrgAmp, PFMul(e, g));
+		}
+		groupGain = PFDiv(nrgAmp, nrgOrig);
+
+		for (k = start; k < stop; k++) {
+			PFloat e = PFNorm(psi->eCurr[k], psi->eCurrExp[k]);
+			PFloat g = {psi->gNrgMant[k], psi->gNrgExp[k]};
+			int alpha = degreeAlias[k];
+
+			if (k < n - 1 && degreeAlias[k + 1] > alpha)
+				alpha = degreeAlias[k + 1];
+			g = PFAdd(PFScale(groupGain, alpha), PFScale(g, (1 << 30) - alpha));
+			psi->gNrgMant[k] = g.m;
+			psi->gNrgExp[k] = g.e;
+			nrgMod = PFAdd(nrgMod, PFMul(g, e));
+		}
+		compensation = PFDiv(nrgAmp, nrgMod);
+
+		for (k = start; k < stop; k++) {
+			PFloat g = {psi->gNrgMant[k], psi->gNrgExp[k]};
+
+			g = PFMul(g, compensation);
+			psi->gNrgMant[k] = g.m;
+			psi->gNrgExp[k] = g.e;
+		}
+	}
+}
+#endif
+
 /**************************************************************************************
  * Function:    ApplyBoost
  *
@@ -550,15 +727,16 @@ static void ApplyBoost(PSInfoSBR *psi, SBRFreq *sbrFreq, int lim, int fbitsDQ)
 		 *   because the envelope has 0 power anyway)
 		 */
 		q = MULSHIFT32(psi->gLimBuf[m], gBoost) << 2;	/* Q(gLimFbits) * Q(28) --> Q(gLimFbits[m]-2) */
-		r = SqrtFix(q, psi->gLimFbits[m] - 2, &z);
-		z -= FBITS_GLIM_BOOST;
-		if (z >= 0) {
-			psi->gLimBoost[m] = r >> MIN(z, 31);
-		} else {
-			z = MIN(30, -z);
-			CLIP_2N_SHIFT30(r, z);
-			psi->gLimBoost[m] = r;
-		}
+#ifdef HELIX_AAC_SBR_LP
+		if (psi->lowPower) {
+			/* square root after the aliasing reduction (CalcGain) */
+			PFloat g = PFNorm(q, 2 - psi->gLimFbits[m]);
+
+			psi->gNrgMant[m] = g.m;
+			psi->gNrgExp[m] = g.e;
+		} else
+#endif
+		psi->gLimBoost[m] = GainLimBoost(q, psi->gLimFbits[m] - 2);
 
 		q = MULSHIFT32(psi->qmLimBuf[m], gBoost) << 2;	/* Q(fbitsDQ) * Q(28) --> Q(fbitsDQ-2) */
 		r = SqrtFix(q, fbitsDQ - 2, &z);
@@ -619,6 +797,15 @@ static void CalcGain(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFre
 		CalcComponentGains(psi, sbrGrid, sbrFreq, sbrChan, ch, env, lim, fbitsDQ);
 		ApplyBoost(psi, sbrFreq, lim, fbitsDQ);
 	}
+#ifdef HELIX_AAC_SBR_LP
+	if (psi->lowPower) {
+		int m;
+
+		AliasingReductionLP(psi, sbrFreq);
+		for (m = 0; m < sbrFreq->numQMFBands; m++)
+			psi->gLimBoost[m] = GainLimBoost(psi->gNrgMant[m], -psi->gNrgExp[m]);
+	}
+#endif
 }
 
 /* hSmooth table from 4.7.18.7.6, format = Q31 */
@@ -668,6 +855,75 @@ static int ApplyGainSlot(PSInfoSBR *psi, int *XBuf, int numQMFBands, int kStart,
 	*noiseTabIndexPtr = noiseTabIndex;
 	return gbMask;
 }
+
+#ifdef HELIX_AAC_SBR_LP
+/* 0.00815 (3GPP TS 26.410 adjustTimeSlotLP) for MULSHIFT32 */
+#define SINE_LEAK_LP	35003728
+#define MAX_TONES_LP	16
+
+/* low power SBR (3GPP TS 26.410 adjustTimeSlotLP): real samples, no gain smoothing, the real part of the noise;
+ * sinusoids for sinIndex 1 and 3 go to the neighbouring bands with SINE_LEAK_LP, sign by band parity */
+static int ApplyGainSlotLP(PSInfoSBR *psi, int *XBuf, int numQMFBands, int kStart, int sinIndex, int *noiseTabIndexPtr)
+{
+	int noiseTabIndex = *noiseTabIndexPtr;
+	int m, x, sine, sinePrev, sineNext, toneCount = 0, gbMask = 0;
+	int invert = kStart & 1;
+	int sign = 1 - 2 * ((sinIndex >> 1) & 1);
+
+	if (!psi->sinesLP) {
+		for (m = 0; m < numQMFBands; m++) {
+			x = MULSHIFT32(psi->gFiltLast[m], XBuf[2*m]);
+			CLIP_2N_SHIFT30(x, 32 - FBITS_GLIM_BOOST);
+			x += MULSHIFT32(noiseTab[noiseTabIndex], psi->qFiltLast[m]) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
+			noiseTabIndex = (noiseTabIndex + 2) & 1023;
+			XBuf[2*m] = x;
+			gbMask |= FASTABS(x);
+		}
+		*noiseTabIndexPtr = noiseTabIndex;
+		return gbMask;
+	}
+
+	sinePrev = 0;
+	sine = psi->smBoost[0];
+	for (m = 0; m < numQMFBands; m++) {
+		sineNext = (m + 1 < numQMFBands ? psi->smBoost[m + 1] : 0);
+		x = MULSHIFT32(psi->gFiltLast[m], XBuf[2*m]);
+		CLIP_2N_SHIFT30(x, 32 - FBITS_GLIM_BOOST);
+		if (sine != 0) {
+			toneCount++;
+		} else {
+			x += MULSHIFT32(noiseTab[noiseTabIndex], psi->qFiltLast[m]) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
+		}
+		noiseTabIndex = (noiseTabIndex + 2) & 1023;
+
+		if ((sinIndex & 1) == 0) {
+			x += sign * sine;
+		} else {
+			/* sinIndex 1: +leak to the band below for odd bands, -leak for even ones; sinIndex 3 the opposite */
+			int s = (invert ? -sign : sign);
+
+			if (m == 0) {
+				XBuf[-2] -= s * MULSHIFT32(sine, SINE_LEAK_LP);
+				x += s * MULSHIFT32(sineNext, SINE_LEAK_LP);
+			} else if (m < numQMFBands - 1) {
+				if (toneCount <= MAX_TONES_LP)
+					x -= s * MULSHIFT32(sinePrev - sineNext, SINE_LEAK_LP);
+			} else if (toneCount <= MAX_TONES_LP) {
+				x -= s * MULSHIFT32(sinePrev, SINE_LEAK_LP);
+				if (m + kStart < 62)
+					XBuf[2*m + 2] += s * MULSHIFT32(sine, SINE_LEAK_LP);
+			}
+		}
+		XBuf[2*m] = x;
+		gbMask |= FASTABS(x);
+		invert ^= 1;
+		sinePrev = sine;
+		sine = sineNext;
+	}
+	*noiseTabIndexPtr = noiseTabIndex;
+	return gbMask;
+}
+#endif
 
 /**************************************************************************************
  * Function:    MapHF
@@ -733,6 +989,21 @@ static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *
 		}
 
 		/* see 4.6.18.7.6: gain and noise level of this slot */
+#ifdef HELIX_AAC_SBR_LP
+		if (psi->lowPower) {
+			/* no smoothing filter in low power SBR, noise off in transient envelopes */
+			if (i == iStart) {
+				int noNoise = (env == psi->la || env == sbrChan->laPrev);
+
+				psi->sinesLP = 0;
+				for (m = 0; m < sbrFreq->numQMFBands; m++) {
+					psi->gFiltLast[m] = psi->gLimBoost[m];
+					psi->qFiltLast[m] = (noNoise ? 0 : psi->qmLimBoost[m]);
+					psi->sinesLP |= psi->smBoost[m];
+				}
+			}
+		} else
+#endif
 		if (env == psi->la || env == sbrChan->laPrev) {
 			/* no smoothing filter for gain, and qFilt = 0 (only need to do once) */
 			if (i == iStart) {
@@ -768,6 +1039,12 @@ static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *
 			}
 		}
 
+#ifdef HELIX_AAC_SBR_LP
+		if (psi->lowPower)
+			gbMask = ApplyGainSlotLP(psi, psi->XBuf[i + HF_ADJ][sbrFreq->kStart], sbrFreq->numQMFBands, sbrFreq->kStart,
+				sinIndex, &noiseTabIndex);
+		else
+#endif
 		gbMask = ApplyGainSlot(psi, psi->XBuf[i + HF_ADJ][sbrFreq->kStart], sbrFreq->numQMFBands, sbrFreq->kStart, sinIndex, &noiseTabIndex);
 		/* update circular buffer index */
 		gainNoiseIndex++;

@@ -27,6 +27,8 @@ mono_ref() { python3 -I -c "import numpy as np, sys; s = np.fromfile(sys.argv[1]
 CFLAGS="-O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 ${EXTRA_CFLAGS:-}"
 CXXFLAGS="-std=gnu++17 -O2 -w -DUSE_DEFAULT_STDLIB -DHELIX_LOGGING_ACTIVE=0 ${EXTRA_CFLAGS:-} -include $here/host_stubs.h -include algorithm -I$src"
 [ -n "${EXTRA_CFLAGS:-}" ] && echo "decoder options: $EXTRA_CFLAGS"
+sbr_lp=
+case " ${EXTRA_CFLAGS:-} " in *" -DHELIX_AAC_SBR_LP "*) sbr_lp=1 ;; esac
 # SANITIZE=1: AddressSanitizer + UBSan, any sanitizer report aborts the run
 if [ -n "${SANITIZE:-}" ]; then
   # The libhelix C code relies on wrap-around of signed shifts and arithmetic
@@ -140,9 +142,16 @@ if [ -n "$he_aac" ]; then
   ffmpeg -v error -y -i "$work/he1.aac" -f s16le -ac 2 -ar 44100 "$work/he1_ref.pcm"
   "$work/decode_file" aac 1024 "$work/he1.aac" "$work/he1.pcm" >/dev/null
   for c in 0 1; do
-    python3 -I "$here/compare_pcm.py" "$work/he1_ref.pcm" "$work/he1.pcm" 2 70 --channel $c >/dev/null \
-      && ok "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
-      || bad "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
+    if [ -n "$sbr_lp" ]; then
+      # low power SBR in channel pairs (3GPP TS 26.410): ffmpeg decodes high quality SBR, the same below the SBR range
+      python3 -I "$here/compare_pcm.py" "$work/he1_ref.pcm" "$work/he1.pcm" 2 70 --channel $c --lowpass 6000 >/dev/null \
+        && ok "HE-AAC v1 48k channel $c with low power SBR matches ffmpeg below the SBR range (worst block >= 70 dB)" \
+        || bad "HE-AAC v1 48k channel $c with low power SBR matches ffmpeg below the SBR range (worst block >= 70 dB)"
+    else
+      python3 -I "$here/compare_pcm.py" "$work/he1_ref.pcm" "$work/he1.pcm" 2 70 --channel $c >/dev/null \
+        && ok "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)" \
+        || bad "HE-AAC v1 48k channel $c decodes correctly vs ffmpeg (worst block >= 70 dB)"
+    fi
   done
   # AAC-LC frames after SBR frames in one stream: the core output is then written at the end of the frame
   ffmpeg -v error -y -f lavfi -i "sine=frequency=500:d=3" -ac 2 -ar 22050 -c:a aac -b:a 96k -f adts "$work/lc22.aac"
@@ -152,12 +161,19 @@ if [ -n "$he_aac" ]; then
   python3 -I -c "import numpy as np, sys; a = np.fromfile(sys.argv[1], '<i2'); b = np.fromfile(sys.argv[2], '<i2'); t = a[-len(b):]; sys.exit(0 if np.array_equal(t[len(b) // 5:], b[len(b) // 5:]) else 1)" \
     "$work/he1_lc.pcm" "$work/lc22.pcm" \
     && ok "AAC-LC frames after HE-AAC frames decode as on their own" || bad "AAC-LC frames after HE-AAC frames decode as on their own"
-  mono_ref "$work/he1_ref.pcm" "$work/he1_mono_ref.pcm"
+  # with low power SBR the mono mix must equal the mean of our own stereo output (the synthesis is linear)
+  if [ -n "$sbr_lp" ]; then
+    mono_ref "$work/he1.pcm" "$work/he1_mono_ref.pcm"
+    mix_ref="the stereo output"
+  else
+    mono_ref "$work/he1_ref.pcm" "$work/he1_mono_ref.pcm"
+    mix_ref="ffmpeg"
+  fi
   for period in "" 7; do
     "$work/aac_mono" "$work/he1.aac" "$work/he1_mono$period.pcm" $period \
       && python3 -I "$here/compare_pcm.py" "$work/he1_mono_ref.pcm" "$work/he1_mono$period.pcm" 1 70 >/dev/null \
-      && ok "HE-AAC v1 downmix to mono${period:+ switched every $period frames} matches ffmpeg (L + R) / 2 (worst block >= 70 dB)" \
-      || bad "HE-AAC v1 downmix to mono${period:+ switched every $period frames} matches ffmpeg (L + R) / 2 (worst block >= 70 dB)"
+      && ok "HE-AAC v1 downmix to mono${period:+ switched every $period frames} matches $mix_ref (L + R) / 2 (worst block >= 70 dB)" \
+      || bad "HE-AAC v1 downmix to mono${period:+ switched every $period frames} matches $mix_ref (L + R) / 2 (worst block >= 70 dB)"
   done
   case " ${EXTRA_CFLAGS:-} " in
     *" -DHELIX_FEATURE_AUDIO_CODEC_AAC_PS "*)

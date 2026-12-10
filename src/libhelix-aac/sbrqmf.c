@@ -345,40 +345,18 @@ void QMFAnalysisConv(int *cTab, int *delay, int dIdx, int *uBuf)
 }
 //#endif
 
-/**************************************************************************************
- * Function:    QMFAnalysis
- *
- * Description: 32-subband analysis QMF (4.6.18.4.1)
- *
- * Inputs:      32 consecutive samples of decoded 32-bit PCM, format = Q(fBitsIn)
- *              delay buffer of size 32*10 = 320 PCM samples
- *              number of fraction bits in input PCM
- *              index for delay ring buffer (range = [0, 9])
- *              number of subbands to calculate (range = [0, 32])
- *
- * Outputs:     qmfaBands complex subband samples, format = Q(FBITS_OUT_QMFA)
- *              updated delay buffer
- *              updated delay index
- *
- * Return:      guard bit mask
- *
- * Notes:       output stored as RE{X0}, IM{X0}, RE{X1}, IM{X1}, ... RE{X31}, IM{X31}
- *              output stored in int buffer of size 64*2 = 128 
- *                (zero-filled from XBuf[2*qmfaBands] to XBuf[127])
- **************************************************************************************/
-int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands)
+/* QMFAnalysis and QMFAnalysisLP: new PCM into the delay line, prototype window, reordered window output in tBuf */
+static void QMFAnalysisWindow(int *inbuf, int *delay, int *XBuf, int *tBuf, int fBitsIn, int *delayIdx)
 {
-	int n, y, shift, gbMask;
-	int *delayPtr, *tBuf;
+	int n, y, shift;
+	int *delayPtr;
 #ifndef HELIX_AAC_ARM_ASM
 	int *uBuf;
-#endif
 
-	/* use XBuf[128] as temp buffer for reordering */
-#ifndef HELIX_AAC_ARM_ASM
 	uBuf = XBuf;		/* first 64 samples */
+#else
+	(void)XBuf;
 #endif
-	tBuf = XBuf + 64;	/* second 64 samples */
 
 	/* overwrite oldest PCM with new PCM
 	 * delay[n] has 1 GB after shifting (either << or >>)
@@ -427,7 +405,40 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
     tBuf[2*31 + 1] =  uBuf[32];
     tBuf[2*31 + 0] = -uBuf[33];
 #endif
-	
+
+	*delayIdx = (*delayIdx == NUM_QMF_DELAY_BUFS - 1 ? 0 : *delayIdx + 1);
+}
+
+/**************************************************************************************
+ * Function:    QMFAnalysis
+ *
+ * Description: 32-subband analysis QMF (4.6.18.4.1)
+ *
+ * Inputs:      32 consecutive samples of decoded 32-bit PCM, format = Q(fBitsIn)
+ *              delay buffer of size 32*10 = 320 PCM samples
+ *              number of fraction bits in input PCM
+ *              index for delay ring buffer (range = [0, 9])
+ *              number of subbands to calculate (range = [0, 32])
+ *
+ * Outputs:     qmfaBands complex subband samples, format = Q(FBITS_OUT_QMFA)
+ *              updated delay buffer
+ *              updated delay index
+ *
+ * Return:      guard bit mask
+ *
+ * Notes:       output stored as RE{X0}, IM{X0}, RE{X1}, IM{X1}, ... RE{X31}, IM{X31}
+ *              output stored in int buffer of size 64*2 = 128
+ *                (zero-filled from XBuf[2*qmfaBands] to XBuf[127])
+ **************************************************************************************/
+int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands)
+{
+	int n, gbMask;
+	int *tBuf;
+
+	/* use XBuf[128] as temp buffer for reordering */
+	tBuf = XBuf + 64;	/* second 64 samples */
+	QMFAnalysisWindow(inbuf, delay, XBuf, tBuf, fBitsIn, delayIdx);
+
 	/* fast in-place DCT-IV - only need 2*qmfaBands output samples */
 	PreMultiply64(tBuf);	/* 2 GB in, 3 GB out */
 	FFT32C(tBuf);			/* 3 GB in, 1 GB out */
@@ -448,11 +459,105 @@ int QMFAnalysis(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, i
 		XBuf[2*n+1] = 0;
 	}
 
-	*delayIdx = (*delayIdx == NUM_QMF_DELAY_BUFS - 1 ? 0 : *delayIdx + 1);
-
 	/* minimum of 2 GB in output */
 	return gbMask;
 }
+
+#ifdef HELIX_AAC_SBR_LP
+/* x * cos(a) + y * sin(a) and x * sin(a) - y * cos(a), each halved like MULSHIFT32 by Q31 */
+static __inline void RotateLP(int x, int y, int m, const int (*tw)[2], const unsigned int *tw16, int *c, int *s)
+{
+#ifdef HELIX_AAC_ARMV5E
+	(void)tw;
+	*c = SMULWB(x, tw16[m]) + SMULWT(y, tw16[m]);
+	*s = SMULWT(x, tw16[m]) - SMULWB(y, tw16[m]);
+#else
+	(void)tw16;
+	*c = MULSHIFT32(x, tw[m][0]) + MULSHIFT32(y, tw[m][1]);
+	*s = MULSHIFT32(x, tw[m][1]) - MULSHIFT32(y, tw[m][0]);
+#endif
+}
+
+#ifdef HELIX_AAC_ARMV5E
+#define ANA_TW_16	sbrLPAnaTw_16
+#define SYN_TW1_16	sbrLPSynTw1_16
+#define SYN_TW2_16	sbrLPSynTw2_16
+#else
+#define ANA_TW_16	0
+#define SYN_TW1_16	0
+#define SYN_TW2_16	0
+#endif
+
+/**************************************************************************************
+ * Function:    QMFAnalysisLP
+ *
+ * Description: real-valued (low power) 32-channel analysis QMF (ISO/IEC 14496-3 4.6.18.4,
+ *                3GPP TS 26.410 sbrForwardModulationLP)
+ *
+ * Inputs:      as QMFAnalysis
+ *
+ * Outputs:     RE{X0}, 0, RE{X1}, 0, ... with the scale of QMFAnalysis:
+ *                X(k) = 1/128 * sum(u(n) * cos(pi * (k + 0.5) * (n - 48) / 32))
+ *
+ * Return:      guard bit mask
+ **************************************************************************************/
+int QMFAnalysisLP(int *inbuf, int *delay, int *XBuf, int fBitsIn, int *delayIdx, int qmfaBands)
+{
+	int k, m, gbMask;
+	int v[33], z[64];
+	int *tBuf;
+
+	tBuf = XBuf + 64;
+	QMFAnalysisWindow(inbuf, delay, XBuf, tBuf, fBitsIn, delayIdx);
+
+	/* fold the window output u(n) around n = 48, read through the DCT-IV order of tBuf
+	 *   (u(0) = t[0], u(1) = t[1], u(n + 1) = t[2n + 1], u(64 - n) = -t[2n], u(32) = t[63], u(33) = -t[62]):
+	 *   v(0) = u(48), v(m) = u(48 - m) + u(48 + m) for m < 16, v(m) = u(48 - m) - u(m - 16) above; 1 GB
+	 */
+	v[0] = -tBuf[32];
+	for (m = 1; m < 16; m++)
+		v[m] = -tBuf[32 + 2*m] - tBuf[32 - 2*m];
+	v[16] = tBuf[63] - tBuf[0];
+	for (m = 17; m < 32; m++)
+		v[m] = tBuf[95 - 2*m] - tBuf[2*m - 33];
+	v[32] = 0;
+
+	/* DCT-III with FFT32C (Makhoul): y(k) = sum(v(m) * cos(pi * m * (2k + 1) / 64)) with
+	 *   y(2n) = RE{FFT(P)(n)} / 2, y(2n + 1) = RE{FFT(P)(31 - n)} / 2,
+	 *   P(m) = (v(m) + i * v(32 - m)) * exp(-i * pi * m / 64), P(0) = 2 * v(0);
+	 *   FFT32C gets P / 8 (3 GB) and returns FFT / 8, so X = y / 128 = RE{FFT32C(P / 8)} / 4
+	 */
+	z[0] = v[0] >> 2;
+	z[1] = 0;
+	for (m = 1; m < 32; m++) {
+		int c, s;
+
+		RotateLP(v[m], v[32 - m], m, sbrLPAnaTw, ANA_TW_16, &c, &s);	/* half of P(m) = (c, -s) */
+		z[2*m + 0] = c >> 2;
+		z[2*m + 1] = -s >> 2;
+	}
+	FFT32C(z);
+
+	gbMask = 0;
+	for (k = 0; k < qmfaBands; k++) {
+		int n = (k & 1) ? 31 - (k >> 1) : (k >> 1);
+
+		XBuf[2*k + 0] = z[2*n] >> 2;
+		XBuf[2*k + 1] = 0;
+		gbMask |= FASTABS(XBuf[2*k + 0]);
+	}
+	for (     ; k & 3; k++) {
+		XBuf[2*k + 0] = 0;
+		XBuf[2*k + 1] = 0;
+	}
+	for (     ; k < 64; k += 4) {
+		XBuf[2*k + 0] = XBuf[2*k + 1] = XBuf[2*k + 2] = XBuf[2*k + 3] = 0;
+		XBuf[2*k + 4] = XBuf[2*k + 5] = XBuf[2*k + 6] = XBuf[2*k + 7] = 0;
+	}
+
+	return gbMask;
+}
+#endif
 
 /* lose FBITS_LOST_DCT4_64 in DCT4, gain 6 for implicit scaling by 1/64, lose 1 for cTab multiply (Q31) */
 #define FBITS_OUT_QMFS	(FBITS_IN_QMFS - FBITS_LOST_DCT4_64 + 6 - 1)
@@ -589,7 +694,6 @@ static void PreMultiplySynth(const int *inbuf, int *tLo, int qmfsBands)
 }
 
 #endif
-#ifdef HELIX_AAC_ARMV5E
 static __inline void StoreDelay(int *delay, int off, int v)
 {
 	delay[off] = v;
@@ -597,6 +701,8 @@ static __inline void StoreDelay(int *delay, int off, int v)
 	delay[NUM_QMF_DELAY_BUFS*128 + off] = v;	/* the delay buffer is mirrored for sbrqmf_arm.S */
 #endif
 }
+
+#ifdef HELIX_AAC_ARMV5E
 
 /* PostMultiply64 of the DCT-IV halves at delay + dIdx*128 fused with the butterflies that write them back in place:
  * an iteration yields positions n = i and n = 31 - i of both halves */
@@ -754,6 +860,87 @@ static void QMFSynthesisDCT(int *inbuf, int *delay, int dIdx, int qmfsBands)
 
 #endif
 }
+
+#ifdef HELIX_AAC_SBR_LP
+/* one step of the split of the real FFT in QMFSynthesisDCTLP, from the FFT32C output Z:
+ *   V(m) = (A + B) / 2 - i / 2 * W^m * (A - B), A = Z(m), B = conj(Z(32 - m)), W = exp(-2 pi i / 64);
+ *   y(m) = RE{exp(-i pi m / 128) * V(m)} and y(64 - m) = RE{exp(-i pi (64 - m) / 128) * conj(V(m))} are DCT-II / 32,
+ *   returned as DCT-II / 64
+ */
+static __inline void SplitDCTLP(const int *z, int m, int *y, int *y64)
+{
+	int ar = z[2*(m & 31)], ai = z[2*(m & 31) + 1];
+	int br = z[2*((32 - m) & 31)], bi = -z[2*((32 - m) & 31) + 1];
+	int tc, ts, vr, vi;
+
+	/* -i / 2 * W^m * (A - B) = (tc, -ts) */
+	RotateLP(ai - bi, br - ar, m, sbrLPSynTw1, SYN_TW1_16, &tc, &ts);
+	vr = ((ar + br) >> 1) + tc;
+	vi = ((ai + bi) >> 1) - ts;
+	RotateLP(vr, vi, m, sbrLPSynTw2, SYN_TW2_16, y, y64);
+	*y >>= 1;
+	*y64 >>= 1;
+}
+
+static void QMFSynthesisDCTLP(int *inbuf, int *delay, int dIdx, int qmfsBands)
+{
+	int m, n, off, y, y64;
+	int z[64];
+
+	/* DCT-II of 64 real samples with a 64-point real FFT (Makhoul): v(n) = X(2n), v(63 - n) = X(2n + 1),
+	 *   v as 32 complex samples is the FFT32C input; 2 GB in, >> 1 for the 3 GB of FFT32C
+	 */
+	for (n = 0; 2*n < qmfsBands; n++)
+		z[n] = inbuf[4*n] >> 1;
+	for (     ; n < 32; n++)
+		z[n] = 0;
+	for (n = 0; 2*n + 1 < qmfsBands; n++)
+		z[63 - n] = inbuf[4*n + 2] >> 1;
+	for (     ; n < 32; n++)
+		z[63 - n] = 0;
+	FFT32C(z);		/* Z = DFT(z) / 8, 1 GB out */
+
+	/* the delay line gets V(j) = y(|j - 32|) for j < 64, V(64 + j) = -y(33 + j) for j < 32, y(95 - j) above */
+	off = dIdx*128;
+	SplitDCTLP(z, 0, &y, &y64);
+	StoreDelay(delay, off + 32, y);
+	StoreDelay(delay, off + 95, 0);
+	for (m = 1; m < 32; m++) {
+		SplitDCTLP(z, m, &y, &y64);
+		StoreDelay(delay, off + 32 + m, y);
+		StoreDelay(delay, off + 32 - m, y);
+		StoreDelay(delay, off + 95 - m, -y64);
+		StoreDelay(delay, off + 95 + m, y64);
+	}
+	SplitDCTLP(z, 32, &y, &y64);
+	StoreDelay(delay, off + 0, y);
+	StoreDelay(delay, off + 127, y);
+}
+
+/**************************************************************************************
+ * Function:    QMFSynthesisLP
+ *
+ * Description: real-valued (low power) 64-channel synthesis QMF (ISO/IEC 14496-3 4.6.18.8,
+ *                3GPP TS 26.410 inverseModulationLP); RE{X} of inbuf, same output as QMFSynthesis
+ *
+ * Notes:       fills the delay line slot QMFSynthesisDCT fills, with
+ *                V(j) = 1/64 * sum(X(k) * cos(pi * (k + 0.5) * (j - 32) / 64)),  j = [0, 127]
+ *                in the order of QMFSynthesisDCT: V(0..63), then V(127..64)
+ **************************************************************************************/
+void QMFSynthesisLP(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans)
+{
+	int dIdx;
+
+	dIdx = *delayIdx;
+	QMFSynthesisDCTLP(inbuf, delay, dIdx, qmfsBands);
+#ifdef HELIX_AAC_ARM_ASM
+	QMFSynthesisConv((int *)cTabS16, delay, dIdx, outbuf, nChans);
+#else
+	QMFSynthesisConv((int *)cTabS, delay, dIdx, outbuf, nChans);
+#endif
+	*delayIdx = (*delayIdx == NUM_QMF_DELAY_BUFS - 1 ? 0 : *delayIdx + 1);
+}
+#endif
 
 void QMFSynthesis(int *inbuf, int *delay, int *delayIdx, int qmfsBands, short *outbuf, int nChans)
 {
