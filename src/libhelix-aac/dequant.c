@@ -146,7 +146,7 @@ static const int pow2frac[8] PROGMEM = {
  **************************************************************************************/
 static int DequantBlock(int *inbuf, int nSamps, int scale)
 {
-	int iSamp, scalef, scalei, x, y, gbMask, shift, tab4[4];
+	int iSamp, scalef, scalei, x, y, gbMask, shift, tab4[4], tabSigned[7], tabAbs[7];
 	const int *tab16, *coef;
 
 	if (nSamps <= 0)
@@ -190,78 +190,85 @@ static int DequantBlock(int *inbuf, int nSamps, int scale)
 		tab4[3] = tab16[3] >> shift;
 	}
 
+	/* the frequent values -3...3 by signed index: tabSigned with the sign, tabAbs for the guard bit mask */
+	tabSigned[3] = tabAbs[3] = tab4[0];
+	for (x = 1; x < 4; x++) {
+		tabSigned[3 + x] = tabAbs[3 + x] = tabAbs[3 - x] = tab4[x];
+		tabSigned[3 - x] = -tab4[x];
+	}
+
 	gbMask = 0;
 	do {
 		iSamp = *inbuf;
-		x = FASTABS(iSamp);
-
-		if (x < 4) {
-			y = tab4[x];
-		} else  {
-
-			if (x < 16) {
-				/* result: y = Q25 (tab16 = Q25) */
-				y = tab16[x];
-				shift = 25 - scalei;
-			} else if (x < 64) {
-				/* result: y = Q21 (pow43tab[j] = Q23, scalef = Q30) */
-				y = pow43[x-16];	
-				shift = 21 - scalei;
-				y = MULSHIFT32(y, scalef);
-			} else {
-				/* normalize to [0x40000000, 0x7fffffff]
-				 * input x = [64, 8191] = [64, 2^13-1]
-				 * ranges:
-				 *  shift = 7:   64 -  127
-				 *  shift = 6:  128 -  255
-				 *  shift = 5:  256 -  511
-				 *  shift = 4:  512 - 1023
-				 *  shift = 3: 1024 - 2047
-				 *  shift = 2: 2048 - 4095
-				 *  shift = 1: 4096 - 8191
-				 */
-				x <<= 17;
-				shift = 0;
-				if (x < 0x08000000)
-					x <<= 4, shift += 4;
-				if (x < 0x20000000)
-					x <<= 2, shift += 2;
-				if (x < 0x40000000)
-					x <<= 1, shift += 1;
-
-				coef = (x < SQRTHALF) ? poly43lo : poly43hi;
-
-				/* polynomial */
-				y = coef[0];
-				y = MULSHIFT32(y, x) + coef[1];
-				y = MULSHIFT32(y, x) + coef[2];
-				y = MULSHIFT32(y, x) + coef[3];
-				y = MULSHIFT32(y, x) + coef[4];
-				y = MULSHIFT32(y, pow2frac[shift]) << 3;
-
-				/* fractional scale 
-				 * result: y = Q21 (pow43tab[j] = Q23, scalef = Q30)
-				 */
-				y = MULSHIFT32(y, scalef);	/* now y is Q24 */
-				shift = 24 - scalei - pow2exp[shift];
-			}
-
-			/* integer scale */
-			if (shift <= 0) {
-				shift = -shift;
-				if (shift > 31)
-					shift = 31;
-
-				if (y > (0x7fffffff >> shift))
-					y = 0x7fffffff;		/* clip (rare) */
-				else
-					y <<= shift;
-			} else {
-				if (shift > 31)
-					shift = 31;
-				y >>= shift;
-			}
+		if ((unsigned int)(iSamp + 3) < 7) {
+			gbMask |= tabAbs[3 + iSamp];
+			*inbuf++ = tabSigned[3 + iSamp];
+			continue;
 		}
+		x = FASTABS(iSamp);
+		if (x < 16) {
+			/* result: y = Q25 (tab16 = Q25) */
+			y = tab16[x];
+			shift = 25 - scalei;
+		} else if (x < 64) {
+			/* result: y = Q21 (pow43tab[j] = Q23, scalef = Q30) */
+			y = pow43[x-16];
+			shift = 21 - scalei;
+			y = MULSHIFT32(y, scalef);
+		} else {
+			/* normalize to [0x40000000, 0x7fffffff]
+			 * input x = [64, 8191] = [64, 2^13-1]
+			 * ranges:
+			 *  shift = 7:   64 -  127
+			 *  shift = 6:  128 -  255
+			 *  shift = 5:  256 -  511
+			 *  shift = 4:  512 - 1023
+			 *  shift = 3: 1024 - 2047
+			 *  shift = 2: 2048 - 4095
+			 *  shift = 1: 4096 - 8191
+			 */
+			x <<= 17;
+			shift = 0;
+			if (x < 0x08000000)
+				x <<= 4, shift += 4;
+			if (x < 0x20000000)
+				x <<= 2, shift += 2;
+			if (x < 0x40000000)
+				x <<= 1, shift += 1;
+
+			coef = (x < SQRTHALF) ? poly43lo : poly43hi;
+
+			/* polynomial */
+			y = coef[0];
+			y = MULSHIFT32(y, x) + coef[1];
+			y = MULSHIFT32(y, x) + coef[2];
+			y = MULSHIFT32(y, x) + coef[3];
+			y = MULSHIFT32(y, x) + coef[4];
+			y = MULSHIFT32(y, pow2frac[shift]) << 3;
+
+			/* fractional scale
+			 * result: y = Q21 (pow43tab[j] = Q23, scalef = Q30)
+			 */
+			y = MULSHIFT32(y, scalef);	/* now y is Q24 */
+			shift = 24 - scalei - pow2exp[shift];
+		}
+
+		/* integer scale */
+		if (shift <= 0) {
+			shift = -shift;
+			if (shift > 31)
+				shift = 31;
+
+			if (y > (0x7fffffff >> shift))
+				y = 0x7fffffff;		/* clip (rare) */
+			else
+				y <<= shift;
+		} else {
+			if (shift > 31)
+				shift = 31;
+			y >>= shift;
+		}
+
 
 		/* sign and store (gbMask used to count GB's) */
 		gbMask |= y;
@@ -293,7 +300,7 @@ static int DequantBlock(int *inbuf, int nSamps, int scale)
  **************************************************************************************/
 int Dequantize(AACDecInfo *aacDecInfo, int ch)
 {
-	int gp, cb, sfb, win, width, nSamps, gbMask;
+	int gp, cb, sfb, win, width, nSamps, gbMask, pulseData;
 	int *coef;
 	const int /*short*/ *sfbTab;
 	unsigned char *sfbCodeBook;
@@ -318,6 +325,7 @@ int Dequantize(AACDecInfo *aacDecInfo, int ch)
 	sfbCodeBook = psi->sfbCodeBook[ch];
 	scaleFactors = psi->scaleFactors[ch];
 
+	pulseData = psi->pulseInfo[ch].pulseDataPresent;
 	psi->intensityUsed[ch] = 0;
 	psi->pnsUsed[ch] = 0;
 	gbMask = 0;
@@ -329,8 +337,8 @@ int Dequantize(AACDecInfo *aacDecInfo, int ch)
 				 */
 				cb = (int)(sfbCodeBook[sfb]);
 				width = sfbTab[sfb+1] - sfbTab[sfb];
-				if (cb >= 0 && cb <= 11)
-					gbMask |= DequantBlock(coef, width, scaleFactors[sfb]);
+				if ((cb >= 1 && cb <= 11) || (cb == 0 && pulseData))
+					gbMask |= DequantBlock(coef, width, scaleFactors[sfb]);	/* cb 0 without pulses is all zero */
 				else if (cb == 13)
 					psi->pnsUsed[ch] = 1;
 				else if (cb == 14 || cb == 15)

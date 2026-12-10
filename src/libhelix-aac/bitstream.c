@@ -175,7 +175,12 @@ unsigned int GetBitsNoAdvanceSlow(BitStreamInfo *bsi, int nBits)
 	lowBits = nBits - bsi->cachedBits;		/* how many bits do we have left to read */
 
 	/* if we cross an int boundary, read next bytes in buffer */
-	if (lowBits > 0) {
+	if (lowBits > 0 && bsi->nBytes >= 4) {
+		/* the same bits as the loop below: the top lowBits of the next four bytes */
+		buf = bsi->bytePtr;
+		iCache = ((unsigned int)buf[0] << 24) | ((unsigned int)buf[1] << 16) | ((unsigned int)buf[2] << 8) | buf[3];
+		data |= iCache >> (32 - lowBits);
+	} else if (lowBits > 0) {
 		iCache = 0;
 		buf = bsi->bytePtr;
 		while (lowBits > 0) {
