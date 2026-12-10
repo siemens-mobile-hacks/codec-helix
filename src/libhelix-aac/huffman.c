@@ -89,6 +89,20 @@
 	return (countPtr - huffTabInfo->count);
 }
 
+/* one spectral codeword: the lookup table up to HUFF_LUT_BITS bits, DecodeHuffmanScalar for longer codewords */
+static __inline int DecodeHuffmanSpec(int cb, unsigned int bitBuf, signed int *val)
+{
+#ifdef HELIX_AAC_HUFF_LUT
+	unsigned int e = huffTabSpecLUT[cb - HUFFTAB_SPEC_OFFSET][bitBuf >> (32 - HUFF_LUT_BITS)];
+
+	if (e) {
+		*val = (signed short)e;
+		return (int)(e >> 16);
+	}
+#endif
+	return DecodeHuffmanScalar(huffTabSpec, &huffTabSpecInfo[cb - HUFFTAB_SPEC_OFFSET], bitBuf, val);
+}
+
 #define APPLY_SIGN(v, s)		{(v) ^= ((signed int)(s) >> 31); (v) -= ((signed int)(s) >> 31);}
 
 #define GET_QUAD_SIGNBITS(v)	(((unsigned int)(v) << 17) >> 29)	/* bits 14-12, unsigned */
@@ -155,7 +169,7 @@ static void UnpackZeros(int nVals, int *coef)
 	while (nVals > 0) {
 		/* decode quad */
 		bitBuf = GetBitsNoAdvance(bsi, maxBits) << (32 - maxBits);
-		nCodeBits = DecodeHuffmanScalar(huffTabSpec, &huffTabSpecInfo[cb - HUFFTAB_SPEC_OFFSET], bitBuf, &val);
+		nCodeBits = DecodeHuffmanSpec(cb, bitBuf, &val);
 
 		w = GET_QUAD_W(val);
 		x = GET_QUAD_X(val);
@@ -202,7 +216,7 @@ static void UnpackZeros(int nVals, int *coef)
 	while (nVals > 0) {
 		/* decode pair */
 		bitBuf = GetBitsNoAdvance(bsi, maxBits) << (32 - maxBits);
-		nCodeBits = DecodeHuffmanScalar(huffTabSpec, &huffTabSpecInfo[cb-HUFFTAB_SPEC_OFFSET], bitBuf, &val);
+		nCodeBits = DecodeHuffmanSpec(cb, bitBuf, &val);
 
 		y = GET_PAIR_Y(val);
 		z = GET_PAIR_Z(val);
@@ -245,7 +259,7 @@ static void UnpackZeros(int nVals, int *coef)
 	while (nVals > 0) {
 		/* decode pair with escape value */
 		bitBuf = GetBitsNoAdvance(bsi, maxBits) << (32 - maxBits);
-		nCodeBits = DecodeHuffmanScalar(huffTabSpec, &huffTabSpecInfo[cb-HUFFTAB_SPEC_OFFSET], bitBuf, &val);
+		nCodeBits = DecodeHuffmanSpec(cb, bitBuf, &val);
 
 		y = GET_ESC_Y(val);
 		z = GET_ESC_Z(val);

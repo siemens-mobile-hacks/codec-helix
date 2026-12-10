@@ -106,6 +106,7 @@ These are compile-time definitions for the C decoders (CMake: the options in bra
 | `HELIX_AAC_ARM_ASM` | `HELIX_AAC_ARM_ASM` | Assembly QMF analysis and synthesis convolutions and the PS decorrelator for ARMv5TE and later in ARM state; needs `HELIX_AAC_ARMV5E` and `ARM`. |
 | `HELIX_AAC_16BIT_COEFS` | `HELIX_AAC_16BIT_COEFS` | AAC FFT twiddles and synthesis windows as 16-bit coefficients with `smulw*`. Changes the output: on an AAC-LC stream the error against the 3GPP TS 26.410 reference grows from 0.26 to 0.41 LSB RMS and from 1 to 2 LSB at most. |
 | `HELIX_AAC_SBR_LP` | `HELIX_AAC_SBR_LP` | Low power (real-valued) SBR for channel pairs, as the 3GPP TS 26.410 reference decoder does for stereo; single channels and parametric stereo keep high quality SBR. Changes the output of stereo HE-AAC v1 above the SBR crossover: on a test stream it stays within 1.1 LSB RMS of the 3GPP reference output. |
+| `HELIX_AAC_HUFF_LUT` | `HELIX_AAC_HUFF_LUT` | AAC spectral Huffman codewords up to 8 bits decoded with one table lookup (11 KB of tables), the same output. |
 | `HELIX_MP3_ARM_ASM` | `HELIX_MP3_ARM_ASM` | MP3 polyphase filter in ARM assembly instead of `polyphase.c`. |
 
 `ARM` selects the ARM gcc code of `assembly.h` in both decoders (ARMv5TE: `clz`, `smull`, `smlal`).

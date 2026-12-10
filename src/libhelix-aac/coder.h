@@ -88,6 +88,7 @@
 
 #define MAX_HUFF_BITS                   20
 #define HUFFTAB_SPEC_OFFSET             1
+#define HUFF_LUT_BITS                   8                       /* HELIX_AAC_HUFF_LUT: index bits of huffTabSpecLUT */
 
 /* do y <<= n, clipping to range [-2^30, 2^30 - 1] (i.e. output has one guard bit) */
 /*
@@ -157,6 +158,7 @@
 #define twidTabOdd16                                    STATNAME(twidTabOdd16)
 #define sinWindow16                                     STATNAME(sinWindow16)
 #define kbdWindow16                                     STATNAME(kbdWindow16)
+#define huffTabSpecLUT                                  STATNAME(huffTabSpecLUT)
 
 typedef struct _HuffInfo {
     int maxBits;                                                    /* number of bits in longest codeword */
@@ -373,6 +375,11 @@ extern const int sinWindow[128 + 1024];
 extern const int kbdWindow[128 + 1024];
 extern const int twidTabEven[4*6 + 16*6 + 64*6];
 extern const int twidTabOdd[8*6 + 32*6 + 128*6];
+#endif
+
+#ifdef HELIX_AAC_HUFF_LUT
+/* hufflut.c */
+extern const unsigned int huffTabSpecLUT[11][1 << HUFF_LUT_BITS];
 #endif
 
 #ifdef HELIX_AAC_16BIT_COEFS
