@@ -27,7 +27,7 @@ if (DEFINED ESP_PLATFORM)
   option(HELIX_AAC_16BIT_COEFS "AAC long and short block FFT twiddles and synthesis windows in 16 bits (faster, less accurate)" OFF)
   option(HELIX_AAC_SBR_LP "AAC SBR of channel pairs in low power (real-valued) mode like the 3GPP reference (faster)" OFF)
   option(HELIX_AAC_HUFF_LUT "AAC spectral Huffman decoding with 11 KB of lookup tables (faster, same output)" OFF)
-  option(HELIX_MP3_ARM_ASM "MP3 polyphase filter in ARM assembly" OFF)
+  option(HELIX_MP3_ARM_ASM "MP3 polyphase filter, FDCT32 and IMDCT36 in ARM assembly" OFF)
   option(HELIX_MP3_16BIT_COEFS "MP3 polyphase filter with 16-bit coefficients (faster, less accurate)" OFF)
   # desktop tests, see the "Desktop Tests" chapter in README.md
   option(HELIX_BUILD_TESTS "build the desktop tests (run them with ctest)" OFF)

@@ -82,7 +82,7 @@
 #define COS4_0  0x5a82799a	/* Q31 */
 
 // faster in ROM
-static const int dcttab[48] = {
+const int dcttab[48] = {
 	/* first pass */
 	COS0_0, COS0_15, COS1_0,	/* 31, 27, 31 */
 	COS0_1, COS0_14, COS1_1,	/* 31, 29, 31 */
@@ -149,6 +149,12 @@ void FDCT32(int *buf, int *dest, int offset, int oddBlock, int gb)
     int b0, b1, b2, b3, b4, b5, b6, b7;
 	int *d;
 
+#ifdef HELIX_MP3_ARM_ASM
+	if (gb >= 6) {
+		FDCT32Fast(buf, dest, offset, oddBlock);
+		return;
+	}
+#endif
 	/* scaling - ensure at least 6 guard bits for DCT 
 	 * (in practice this is already true 99% of time, so this code is
 	 *  almost never triggered)

@@ -102,6 +102,8 @@
 #define PolyphaseMono		STATNAME(PolyphaseMono)
 #define PolyphaseInterleaved	STATNAME(PolyphaseInterleaved)
 #define FDCT32				STATNAME(FDCT32)
+#define FDCT32Fast			STATNAME(FDCT32Fast)
+#define	dcttab				STATNAME(dcttab)
 
 #define	ISFMpeg1			STATNAME(ISFMpeg1)
 #define	ISFMpeg2			STATNAME(ISFMpeg2)
@@ -112,6 +114,9 @@
 #define	polyCoef16			STATNAME(polyCoef16)
 #define	csa					STATNAME(csa)
 #define	imdctWin			STATNAME(imdctWin)
+#define	c18					STATNAME(c18)
+#define	fastWin36			STATNAME(fastWin36)
+#define IMDCT36Fast			STATNAME(IMDCT36Fast)
 
 #define	huffTable			STATNAME(huffTable)
 #define	huffTabOffset		STATNAME(huffTabOffset)
@@ -275,6 +280,10 @@ void IntensityProcMPEG2(int x[MAX_NCHAN][MAX_NSAMP], int nSamps, FrameHeader *fh
 /* dct32.c */
 // about 1 ms faster in RAM, but very large
 void FDCT32(int *x, int *d, int offset, int oddBlock, int gb);// __attribute__ ((section (".data")));
+void FDCT32Fast(int *buf, int *dest, int offset, int oddBlock);	/* dct32_arm.S, gb >= 6 */
+
+/* imdct_arm.S: IMDCT36 of imdct.c for long blocks with window type 0 and gb >= 7 */
+int IMDCT36Fast(int *xCurr, int *xPrev, int *y, int blockIdx);
 
 /* hufftabs.c */
 extern const HuffTabLookup huffTabLookup[HUFF_PAIRTABS];
