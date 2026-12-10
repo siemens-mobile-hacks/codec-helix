@@ -49,6 +49,11 @@
 static const int nmdctTab[NUM_IMDCT_SIZES] PROGMEM = {128, 1024};
 static const int postSkip[NUM_IMDCT_SIZES] PROGMEM = {15, 1};
 
+#ifdef HELIX_AAC_ARM_ASM
+/* imdct_arm.S */
+void PreMultiply(int tabidx, int *zbuf1);
+void PostMultiply(int tabidx, int *fft1);
+#else
 /**************************************************************************************
  * Function:    PreMultiply
  *
@@ -171,6 +176,8 @@ static void PostMultiply(int tabidx, int *fft1)
 		*fft1++ = t + MULSHIFT32(cms2, ar2);	/* cos*ar1 + sin*ai1 */
 	}
 }
+
+#endif
 
 /**************************************************************************************
  * Function:    PreMultiplyRescale

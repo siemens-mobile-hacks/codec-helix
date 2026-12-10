@@ -159,6 +159,10 @@
 #define sinWindow16                                     STATNAME(sinWindow16)
 #define kbdWindow16                                     STATNAME(kbdWindow16)
 #define huffTabSpecLUT                                  STATNAME(huffTabSpecLUT)
+#define R4Core                                          STATNAME(R4Core)
+#define PreMultiply                                     STATNAME(PreMultiply)
+#define PostMultiply                                    STATNAME(PostMultiply)
+#define WriteCorePCM16                                  STATNAME(WriteCorePCM16)
 
 typedef struct _HuffInfo {
     int maxBits;                                                    /* number of bits in longest codeword */

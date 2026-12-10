@@ -53,6 +53,9 @@
 #define SQRT1_2_MUL(x)	MULSHIFT32(SQRT1_2, (x))
 #endif
 
+#ifndef HELIX_AAC_ARM_ASM
+/* sbrfft_arm.S */
+
 /* swap RE{p0} with RE{p1} and IM{P0} with IM{P1} */
 #define swapcplx(p0,p1) \
 	t = p0; t1 = *(&(p0)+1); p0 = p1; *(&(p0)+1) = *(&(p1)+1); p1 = t; *(&(p1)+1) = t1
@@ -398,3 +401,4 @@ void FFT32C(int *x)
 	R8FirstPass32(x);	/* gain 1 int bit,  lose 2 GB (making assumptions about input) */
 	R4Core32(x);		/* gain 2 int bits, lose 0 GB (making assumptions about input) */
 }
+#endif

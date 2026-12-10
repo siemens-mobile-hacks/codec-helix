@@ -517,6 +517,12 @@ int DownmixSpectra(AACDecInfo *aacDecInfo)
 }
 
 #ifdef AAC_ENABLE_SBR
+#ifdef HELIX_AAC_ARM_ASM
+/* imdct_arm.S */
+_Static_assert(FBITS_OUT_IMDCT == 3 && AAC_MAX_NSAMPS == 1024, "imdct_arm.S assumes these values");
+void WriteCorePCM16(const int *in, short *outbuf, int nChans);
+#endif
+
 /* 16-bit output of channel ch (output channel chOut) of the element from its 32-bit samples in sbrWorkBuf; with
  * AACSetDownmix a channel pair comes out mono: a mixed frame has channel 0 only, otherwise channel 1 writes the mean
  * of both */
@@ -534,11 +540,15 @@ static void WriteCorePCM(AACDecInfo *aacDecInfo, PSInfoBase *psi, int ch, int ch
 		}
 		return;
 	}
+#ifdef HELIX_AAC_ARM_ASM
+	WriteCorePCM16(psi->sbrWorkBuf[ch], outbuf + chOut, aacDecInfo->nChans);
+#else
 	outbuf += chOut;
 	for (i = 0; i < AAC_MAX_NSAMPS; i++) {
 		*outbuf = CLIPTOSHORT((psi->sbrWorkBuf[ch][i] + RND_VAL) >> FBITS_OUT_IMDCT);
 		outbuf += aacDecInfo->nChans;
 	}
+#endif
 }
 
 /* end of a frame: the 16-bit output IMDCT left to SBR, if no SBR came in the frame after all */

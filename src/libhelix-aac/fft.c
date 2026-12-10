@@ -288,6 +288,10 @@ static __inline void MulTwiddle(int *xr, int *xi, const Twiddle *w)
  *              gbOut = gbIn - 1 (short block) or gbIn - 2 (long block)
  *              uses 3-mul, 3-add butterflies instead of 4-mul, 2-add
  **************************************************************************************/
+#if defined(HELIX_AAC_ARM_ASM)
+/* fft_arm.S */
+void R4Core(int *x, int bg, int gp, const Twiddle *wtab);
+#else
  /* __attribute__ ((section (".data"))) */ static void R4Core(int *x, int bg, int gp, const Twiddle *wtab)
 {
 	int ar, ai, br, bi, cr, ci, dr, di, tr, ti;
@@ -368,6 +372,7 @@ static __inline void MulTwiddle(int *xr, int *xi, const Twiddle *w)
 		wtab += 3*step;
 	}
 }
+#endif
 
 
 /**************************************************************************************
