@@ -240,6 +240,35 @@ static const int nfftlog2Tab[NUM_FFT_SIZES] PROGMEM = {6, 9};
 	}
 }
 
+#ifdef HELIX_AAC_16BIT_COEFS
+typedef unsigned int Twiddle;
+#define TWID_TAB_ODD	twidTabOdd16
+#define TWID_TAB_EVEN	twidTabEven16
+
+/* x * conj(w) with the 16-bit twiddle pair { ws | wi << 16 }, { ws + 2 wi } of aactabs16.c */
+static __inline void MulTwiddle(int *xr, int *xi, const Twiddle *w)
+{
+	int t = SMULWT(*xr + *xi, w[0]);
+
+	*xr = SMULWB(*xr, w[1]) - t;
+	*xi = SMULWB(*xi, w[0]) + t;
+}
+#else
+typedef int Twiddle;
+#define TWID_TAB_ODD	twidTabOdd
+#define TWID_TAB_EVEN	twidTabEven
+
+/* x * conj(w) with the Q30 twiddle pair { ws = cos + sin, wi = -sin } */
+static __inline void MulTwiddle(int *xr, int *xi, const Twiddle *w)
+{
+	int ws = w[0], wi = w[1];
+	int t = MULSHIFT32(wi, *xr + *xi);
+
+	*xr = MULSHIFT32(ws + 2*wi, *xr) - t;
+	*xi = MULSHIFT32(ws, *xi) + t;
+}
+#endif
+
 /**************************************************************************************
  * Function:    R4Core
  *
@@ -259,12 +288,12 @@ static const int nfftlog2Tab[NUM_FFT_SIZES] PROGMEM = {6, 9};
  *              gbOut = gbIn - 1 (short block) or gbIn - 2 (long block)
  *              uses 3-mul, 3-add butterflies instead of 4-mul, 2-add
  **************************************************************************************/
- /* __attribute__ ((section (".data"))) */ static void R4Core(int *x, int bg, int gp, int *wtab)
+ /* __attribute__ ((section (".data"))) */ static void R4Core(int *x, int bg, int gp, const Twiddle *wtab)
 {
 	int ar, ai, br, bi, cr, ci, dr, di, tr, ti;
-	int wd, ws, wi;
 	int i, j, step;
-	int *xptr, *wptr;
+	int *xptr;
+	const Twiddle *wptr;
 
 	for (; bg != 0; gp <<= 2, bg >>= 2) {
 
@@ -289,37 +318,22 @@ static const int nfftlog2Tab[NUM_FFT_SIZES] PROGMEM = {6, 9};
 				ai = xptr[1];
 				xptr += step;
 				
-				/* gain 2 int bits for br/bi, cr/ci, dr/di (MULSHIFT32 by Q30)
+				/* gain 2 int bits for br/bi, cr/ci, dr/di (MULSHIFT32 by Q30, smulw by the upper half of Q30)
 				 * gain 1 net GB
 				 */
-				ws = wptr[0];
-				wi = wptr[1];
 				br = xptr[0];
 				bi = xptr[1];
-				wd = ws + 2*wi;
-				tr = MULSHIFT32(wi, br + bi);
-				br = MULSHIFT32(wd, br) - tr;	/* cos*br + sin*bi */
-				bi = MULSHIFT32(ws, bi) + tr;	/* cos*bi - sin*br */
+				MulTwiddle(&br, &bi, wptr + 0);
 				xptr += step;
 				
-				ws = wptr[2];
-				wi = wptr[3];
 				cr = xptr[0];
 				ci = xptr[1];
-				wd = ws + 2*wi;
-				tr = MULSHIFT32(wi, cr + ci);
-				cr = MULSHIFT32(wd, cr) - tr;
-				ci = MULSHIFT32(ws, ci) + tr;
+				MulTwiddle(&cr, &ci, wptr + 2);
 				xptr += step;
 				
-				ws = wptr[4];
-				wi = wptr[5];
 				dr = xptr[0];
 				di = xptr[1];
-				wd = ws + 2*wi;
-				tr = MULSHIFT32(wi, dr + di);
-				dr = MULSHIFT32(wd, dr) - tr;
-				di = MULSHIFT32(ws, di) + tr;
+				MulTwiddle(&dr, &di, wptr + 4);
 				wptr += 6;
 
 				tr = ar;
@@ -384,10 +398,10 @@ void R4FFT(int tabidx, int *x)
 	if (order & 0x1) {
 		/* long block: order = 9, nfft = 512 */
 		R8FirstPass(x, nfft >> 3);						/* gain 1 int bit,  lose 2 GB */
-		R4Core(x, nfft >> 5, 8, (int *)twidTabOdd);		/* gain 6 int bits, lose 2 GB */
+		R4Core(x, nfft >> 5, 8, TWID_TAB_ODD);			/* gain 6 int bits, lose 2 GB */
 	} else {
 		/* short block: order = 6, nfft = 64 */
 		R4FirstPass(x, nfft >> 2);						/* gain 0 int bits, lose 2 GB */
-		R4Core(x, nfft >> 4, 4, (int *)twidTabEven);	/* gain 4 int bits, lose 1 GB */
+		R4Core(x, nfft >> 4, 4, TWID_TAB_EVEN);		/* gain 4 int bits, lose 1 GB */
 	}
 }

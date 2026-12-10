@@ -97,13 +97,14 @@ setMaxFrameSize(int size)
 
 ## Decoder Options
 
-These are compile-time definitions for the C decoders (CMake: the options in brackets). All are off by default; without them the decoders produce the same output as before.
+These are compile-time definitions for the C decoders (CMake: the options in brackets). All are off by default; without them the decoders produce the same output as before. `HELIX_AAC_16BIT_COEFS` trades accuracy for speed.
 
 | Definition | CMake option | Effect |
 |---|---|---|
 | `HELIX_FEATURE_AUDIO_CODEC_AAC_PS` | `HELIX_AAC_PS` | HE-AAC v2: baseline parametric stereo (ISO/IEC 14496-3 8.6.4), stereo output from a mono SBR stream. About 13 KB more decoder state. |
 | `HELIX_AAC_ARMV5E` | `HELIX_AAC_ARMV5E` | SBR QMF and FFT with 32x16 multiplies (`smulw*`) and 16-bit tables; on other targets the same arithmetic in C. |
 | `HELIX_AAC_ARM_ASM` | `HELIX_AAC_ARM_ASM` | Assembly QMF analysis and synthesis convolutions and the PS decorrelator for ARMv5TE and later in ARM state; needs `HELIX_AAC_ARMV5E` and `ARM`. |
+| `HELIX_AAC_16BIT_COEFS` | `HELIX_AAC_16BIT_COEFS` | AAC FFT twiddles and synthesis windows as 16-bit coefficients with `smulw*`. Changes the output: on an AAC-LC stream the error against the 3GPP TS 26.410 reference grows from 0.26 to 0.41 LSB RMS and from 1 to 2 LSB at most. |
 | `HELIX_MP3_ARM_ASM` | `HELIX_MP3_ARM_ASM` | MP3 polyphase filter in ARM assembly instead of `polyphase.c`. |
 
 `ARM` selects the ARM gcc code of `assembly.h` in both decoders (ARMv5TE: `clz`, `smull`, `smlal`).

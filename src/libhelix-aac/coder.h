@@ -153,6 +153,10 @@
 #define uniqueIDTab                                     STATNAME(uniqueIDTab)
 #define twidTabEven                                     STATNAME(twidTabEven)
 #define twidTabOdd                                      STATNAME(twidTabOdd)
+#define twidTabEven16                                   STATNAME(twidTabEven16)
+#define twidTabOdd16                                    STATNAME(twidTabOdd16)
+#define sinWindow16                                     STATNAME(sinWindow16)
+#define kbdWindow16                                     STATNAME(kbdWindow16)
 
 typedef struct _HuffInfo {
     int maxBits;                                                    /* number of bits in longest codeword */
@@ -369,6 +373,32 @@ extern const int sinWindow[128 + 1024];
 extern const int kbdWindow[128 + 1024];
 extern const int twidTabEven[4*6 + 16*6 + 64*6];
 extern const int twidTabOdd[8*6 + 32*6 + 128*6];
+#endif
+
+#ifdef HELIX_AAC_16BIT_COEFS
+/* aactabs16.c */
+extern const unsigned int twidTabEven16[4*6 + 16*6 + 64*6];
+extern const unsigned int twidTabOdd16[8*6 + 32*6 + 128*6];
+extern const unsigned int sinWindow16[(128 + 1024) / 2];
+extern const unsigned int kbdWindow16[(128 + 1024) / 2];
+
+/* Synthesis windows of DecWindowOverlap*: pairs of 16-bit coefficients in one word with HELIX_AAC_16BIT_COEFS,
+ * otherwise two Q31 words. WINDOW_MUL0/1 scale like MULSHIFT32 by Q31: x * w / 2. */
+typedef unsigned int Window;
+#define WINDOW_WORDS(n)				((n) / 2)
+#define SIN_WINDOW(i)				(sinWindow16 + WINDOW_WORDS(sinWindowOffset[i]))
+#define KBD_WINDOW(i)				(kbdWindow16 + WINDOW_WORDS(kbdWindowOffset[i]))
+#define WINDOW_LOAD(w0, w1, p)		((w0) = (w1) = *(p)++)
+#define WINDOW_MUL0(w0, x)			SMULWB(x, w0)
+#define WINDOW_MUL1(w1, x)			SMULWT(x, w1)
+#else
+typedef int Window;
+#define WINDOW_WORDS(n)				(n)
+#define SIN_WINDOW(i)				(sinWindow + sinWindowOffset[i])
+#define KBD_WINDOW(i)				(kbdWindow + kbdWindowOffset[i])
+#define WINDOW_LOAD(w0, w1, p)		((w0) = *(p)++, (w1) = *(p)++)
+#define WINDOW_MUL0(w0, x)			MULSHIFT32(w0, x)
+#define WINDOW_MUL1(w1, x)			MULSHIFT32(w1, x)
 #endif
 
 #endif  /* _CODER_H */

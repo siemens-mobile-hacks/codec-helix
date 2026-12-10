@@ -78,23 +78,22 @@
 	int in, w0, w1, f0, f1;
 	int *buf1, *over1;
 	short *pcm1;
-	const int *wndPrev, *wndCurr;
+	const Window *wndPrev, *wndCurr;
 
 	buf0 += (1024 >> 1);
 	buf1  = buf0  - 1;
 	pcm1  = pcm0 + (1024 - 1) * nChans;
 	over1 = over0 + 1024 - 1;
 
-	wndPrev = (winTypePrev == 1 ? kbdWindow + kbdWindowOffset[1] : sinWindow + sinWindowOffset[1]);
+	wndPrev = (winTypePrev == 1 ? KBD_WINDOW(1) : SIN_WINDOW(1));
 	if (winTypeCurr == winTypePrev) {
 		/* cut window loads in half since current and overlap sections use same symmetric window */
 		do {
-			w0 = *wndPrev++;
-			w1 = *wndPrev++;
+			WINDOW_LOAD(w0, w1, wndPrev);
 			in = *buf0++;
 
-			f0 = MULSHIFT32(w0, in);
-			f1 = MULSHIFT32(w1, in);
+			f0 = WINDOW_MUL0(w0, in);
+			f1 = WINDOW_MUL1(w1, in);
 
 			in = *over0;	
 			*pcm0 = CLIPTOSHORT( (in - f0 + RND_VAL) >> FBITS_OUT_IMDCT );
@@ -105,19 +104,18 @@
 			pcm1 -= nChans;
 
 			in = *buf1--;
-			*over1-- = MULSHIFT32(w0, in);
-			*over0++ = MULSHIFT32(w1, in);
+			*over1-- = WINDOW_MUL0(w0, in);
+			*over0++ = WINDOW_MUL1(w1, in);
 		} while (over0 < over1);
 	} else {
 		/* different windows for current and overlap parts - should still fit in registers on ARM w/o stack spill */
-		wndCurr = (winTypeCurr == 1 ? kbdWindow + kbdWindowOffset[1] : sinWindow + sinWindowOffset[1]);
+		wndCurr = (winTypeCurr == 1 ? KBD_WINDOW(1) : SIN_WINDOW(1));
 		do {
-			w0 = *wndPrev++;
-			w1 = *wndPrev++;
+			WINDOW_LOAD(w0, w1, wndPrev);
 			in = *buf0++;
 
-			f0 = MULSHIFT32(w0, in);
-			f1 = MULSHIFT32(w1, in);
+			f0 = WINDOW_MUL0(w0, in);
+			f1 = WINDOW_MUL1(w1, in);
 
 			in = *over0;	
 			*pcm0 = CLIPTOSHORT( (in - f0 + RND_VAL) >> FBITS_OUT_IMDCT );
@@ -127,12 +125,11 @@
 			*pcm1 = CLIPTOSHORT( (in + f1 + RND_VAL) >> FBITS_OUT_IMDCT );
 			pcm1 -= nChans;
 
-			w0 = *wndCurr++;
-			w1 = *wndCurr++;
+			WINDOW_LOAD(w0, w1, wndCurr);
 			in = *buf1--;
 
-			*over1-- = MULSHIFT32(w0, in);
-			*over0++ = MULSHIFT32(w1, in);
+			*over1-- = WINDOW_MUL0(w0, in);
+			*over0++ = WINDOW_MUL1(w1, in);
 		} while (over0 < over1);
 	}
 }
@@ -165,22 +162,21 @@
 	int i,  in, w0, w1, f0, f1;
 	int *buf1, *over1;
 	short *pcm1;
-	const int *wndPrev, *wndCurr;
+	const Window *wndPrev, *wndCurr;
 
 	buf0 += (1024 >> 1);
 	buf1  = buf0  - 1;
 	pcm1  = pcm0 + (1024 - 1) * nChans;
 	over1 = over0 + 1024 - 1;
 
-	wndPrev = (winTypePrev == 1 ? kbdWindow + kbdWindowOffset[1] : sinWindow + sinWindowOffset[1]);
+	wndPrev = (winTypePrev == 1 ? KBD_WINDOW(1) : SIN_WINDOW(1));
 	i = 448;	/* 2 outputs, 2 overlaps per loop */
 	do {
-		w0 = *wndPrev++;
-		w1 = *wndPrev++;
+		WINDOW_LOAD(w0, w1, wndPrev);
 		in = *buf0++;
 
-		f0 = MULSHIFT32(w0, in);
-		f1 = MULSHIFT32(w1, in);
+		f0 = WINDOW_MUL0(w0, in);
+		f1 = WINDOW_MUL1(w1, in);
 
 		in = *over0;	
 		*pcm0 = CLIPTOSHORT( (in - f0 + RND_VAL) >> FBITS_OUT_IMDCT );
@@ -196,16 +192,15 @@
 		*over0++ = in >> 1;	/* Wn = 1 for n = (1024, 1025, ... 1471) */
 	} while (--i);
 
-	wndCurr = (winTypeCurr == 1 ? kbdWindow + kbdWindowOffset[0] : sinWindow + sinWindowOffset[0]);
+	wndCurr = (winTypeCurr == 1 ? KBD_WINDOW(0) : SIN_WINDOW(0));
 
 	/* do 64 more loops - 2 outputs, 2 overlaps per loop */
 	do {
-		w0 = *wndPrev++;
-		w1 = *wndPrev++;
+		WINDOW_LOAD(w0, w1, wndPrev);
 		in = *buf0++;
 
-		f0 = MULSHIFT32(w0, in);
-		f1 = MULSHIFT32(w1, in);
+		f0 = WINDOW_MUL0(w0, in);
+		f1 = WINDOW_MUL1(w1, in);
 
 		in = *over0;	
 		*pcm0 = CLIPTOSHORT( (in - f0 + RND_VAL) >> FBITS_OUT_IMDCT );
@@ -215,12 +210,12 @@
 		*pcm1 = CLIPTOSHORT( (in + f1 + RND_VAL) >> FBITS_OUT_IMDCT );
 		pcm1 -= nChans;
 
-		w0 = *wndCurr++;	/* W[0], W[1], ... --> W[255], W[254], ... */
-		w1 = *wndCurr++;	/* W[127], W[126], ... --> W[128], W[129], ... */
+		/* w0: W[0], W[1], ... --> W[255], W[254], ...; w1: W[127], W[126], ... --> W[128], W[129], ... */
+		WINDOW_LOAD(w0, w1, wndCurr);
 		in = *buf1--;
 
-		*over1-- = MULSHIFT32(w0, in);	/* Wn = short window for n = (1599, 1598, ... , 1536) */
-		*over0++ = MULSHIFT32(w1, in);	/* Wn = short window for n = (1472, 1473, ... , 1535) */
+		*over1-- = WINDOW_MUL0(w0, in);	/* Wn = short window for n = (1599, 1598, ... , 1536) */
+		*over0++ = WINDOW_MUL1(w1, in);	/* Wn = short window for n = (1472, 1473, ... , 1535) */
 	} while (over0 < over1);
 }
 
@@ -252,15 +247,15 @@
 	int i, in, w0, w1, f0, f1;
 	int *buf1, *over1;
 	short *pcm1;
-	const int *wndPrev, *wndCurr;
+	const Window *wndPrev, *wndCurr;
 
 	buf0 += (1024 >> 1);
 	buf1  = buf0  - 1;
 	pcm1  = pcm0 + (1024 - 1) * nChans;
 	over1 = over0 + 1024 - 1;
 
-	wndPrev = (winTypePrev == 1 ? kbdWindow + kbdWindowOffset[0] : sinWindow + sinWindowOffset[0]);
-	wndCurr = (winTypeCurr == 1 ? kbdWindow + kbdWindowOffset[1] : sinWindow + sinWindowOffset[1]);
+	wndPrev = (winTypePrev == 1 ? KBD_WINDOW(0) : SIN_WINDOW(0));
+	wndCurr = (winTypeCurr == 1 ? KBD_WINDOW(1) : SIN_WINDOW(1));
 
 	i = 448;	/* 2 outputs, 2 overlaps per loop */
 	do {
@@ -277,22 +272,20 @@
 		*pcm1 = CLIPTOSHORT( (in + f1 + RND_VAL) >> FBITS_OUT_IMDCT );
 		pcm1 -= nChans;
 
-		w0 = *wndCurr++;
-		w1 = *wndCurr++;
+		WINDOW_LOAD(w0, w1, wndCurr);
 		in = *buf1--;
 
-		*over1-- = MULSHIFT32(w0, in);
-		*over0++ = MULSHIFT32(w1, in);
+		*over1-- = WINDOW_MUL0(w0, in);
+		*over0++ = WINDOW_MUL1(w1, in);
 	} while (--i);
 
 	/* do 64 more loops - 2 outputs, 2 overlaps per loop */
 	do {
-		w0 = *wndPrev++;	/* W[0], W[1], ...W[63] */
-		w1 = *wndPrev++;	/* W[127], W[126], ... W[64] */
+		WINDOW_LOAD(w0, w1, wndPrev);	/* w0: W[0], W[1], ...W[63]; w1: W[127], W[126], ... W[64] */
 		in = *buf0++;
 
-		f0 = MULSHIFT32(w0, in);
-		f1 = MULSHIFT32(w1, in);
+		f0 = WINDOW_MUL0(w0, in);
+		f1 = WINDOW_MUL1(w1, in);
 
 		in = *over0;	
 		*pcm0 = CLIPTOSHORT( (in - f0 + RND_VAL) >> FBITS_OUT_IMDCT );
@@ -302,12 +295,11 @@
 		*pcm1 = CLIPTOSHORT( (in + f1 + RND_VAL) >> FBITS_OUT_IMDCT );
 		pcm1 -= nChans;
 
-		w0 = *wndCurr++;
-		w1 = *wndCurr++;	
+		WINDOW_LOAD(w0, w1, wndCurr);
 		in = *buf1--;
 
-		*over1-- = MULSHIFT32(w0, in);
-		*over0++ = MULSHIFT32(w1, in);
+		*over1-- = WINDOW_MUL0(w0, in);
+		*over0++ = WINDOW_MUL1(w1, in);
 	} while (over0 < over1);
 }
 
@@ -339,10 +331,10 @@
 	int i, in, w0, w1, f0, f1;
 	int *buf1, *over1;
 	short *pcm1;
-	const int *wndPrev, *wndCurr;
+	const Window *wndPrev, *wndCurr;
 
-	wndPrev = (winTypePrev == 1 ? kbdWindow + kbdWindowOffset[0] : sinWindow + sinWindowOffset[0]);
-	wndCurr = (winTypeCurr == 1 ? kbdWindow + kbdWindowOffset[0] : sinWindow + sinWindowOffset[0]);
+	wndPrev = (winTypePrev == 1 ? KBD_WINDOW(0) : SIN_WINDOW(0));
+	wndCurr = (winTypeCurr == 1 ? KBD_WINDOW(0) : SIN_WINDOW(0));
 
 	/* pcm[0-447] = 0 + overlap[0-447] */
 	i = 448;
@@ -360,12 +352,11 @@
 	buf0 += 64;
 	buf1  = buf0  - 1;
 	do {
-		w0 = *wndPrev++;	/* W[0], W[1], ...W[63] */
-		w1 = *wndPrev++;	/* W[127], W[126], ... W[64] */
+		WINDOW_LOAD(w0, w1, wndPrev);	/* w0: W[0], W[1], ...W[63]; w1: W[127], W[126], ... W[64] */
 		in = *buf0++;
 
-		f0 = MULSHIFT32(w0, in);
-		f1 = MULSHIFT32(w1, in);
+		f0 = WINDOW_MUL0(w0, in);
+		f1 = WINDOW_MUL1(w1, in);
 
 		in = *over0;	
 		*pcm0 = CLIPTOSHORT( (in - f0 + RND_VAL) >> FBITS_OUT_IMDCT );
@@ -375,13 +366,12 @@
 		*pcm1 = CLIPTOSHORT( (in + f1 + RND_VAL) >> FBITS_OUT_IMDCT );
 		pcm1 -= nChans;
 
-		w0 = *wndCurr++;
-		w1 = *wndCurr++;
+		WINDOW_LOAD(w0, w1, wndCurr);
 		in = *buf1--;
 
 		/* save over0/over1 for next short block, in the slots just vacated */
-		*over1-- = MULSHIFT32(w0, in);
-		*over0++ = MULSHIFT32(w1, in);
+		*over1-- = WINDOW_MUL0(w0, in);
+		*over0++ = WINDOW_MUL1(w1, in);
 	} while (over0 < over1);
 
 	/* pcm[576-703] = Wc[128-255] * block0[128-255] + Wc[0-127] * block1[0-127] + overlap[576-703] 
@@ -395,15 +385,14 @@
 		over1 = over0 + 128 - 1;
 		buf0 += 64;
 		buf1 = buf0 - 1;
-		wndCurr -= 128;
+		wndCurr -= WINDOW_WORDS(128);
 
 		do {
-			w0 = *wndCurr++;	/* W[0], W[1], ...W[63] */
-			w1 = *wndCurr++;	/* W[127], W[126], ... W[64] */
+			WINDOW_LOAD(w0, w1, wndCurr);	/* w0: W[0], W[1], ...W[63]; w1: W[127], W[126], ... W[64] */
 			in = *buf0++;
 
-			f0 = MULSHIFT32(w0, in);
-			f1 = MULSHIFT32(w1, in);
+			f0 = WINDOW_MUL0(w0, in);
+			f1 = WINDOW_MUL1(w1, in);
 
 			in  = *(over0 - 128);	/* from last short block */
 			in += *(over0 + 0);		/* from last full frame */
@@ -417,8 +406,8 @@
 
 			/* save over0/over1 for next short block, in the slots just vacated */
 			in = *buf1--;
-			*over1-- = MULSHIFT32(w0, in);
-			*over0++ = MULSHIFT32(w1, in);
+			*over1-- = WINDOW_MUL0(w0, in);
+			*over0++ = WINDOW_MUL1(w1, in);
 		} while (over0 < over1);
 	}
 
@@ -430,14 +419,13 @@
 	over1 = over0 + 128 - 1;	/* points at overlap[191] */
 	buf0 += 64;
 	buf1 = buf0 - 1;
-	wndCurr -= 128;
+	wndCurr -= WINDOW_WORDS(128);
 	do {
-		w0 = *wndCurr++;	/* W[0], W[1], ...W[63] */
-		w1 = *wndCurr++;	/* W[127], W[126], ... W[64] */
+		WINDOW_LOAD(w0, w1, wndCurr);	/* w0: W[0], W[1], ...W[63]; w1: W[127], W[126], ... W[64] */
 		in = *buf0++;
 
-		f0 = MULSHIFT32(w0, in);
-		f1 = MULSHIFT32(w1, in);
+		f0 = WINDOW_MUL0(w0, in);
+		f1 = WINDOW_MUL1(w1, in);
 
 		in  = *(over0 + 768);	/* from last short block */
 		in += *(over0 + 896);	/* from last full frame */
@@ -448,8 +436,8 @@
 		*(over1 - 128) = in + f1;
 
 		in = *buf1--;
-		*over1-- = MULSHIFT32(w0, in);	/* save in overlap[128-191] */
-		*over0++ = MULSHIFT32(w1, in);	/* save in overlap[64-127] */
+		*over1-- = WINDOW_MUL0(w0, in);	/* save in overlap[128-191] */
+		*over0++ = WINDOW_MUL1(w1, in);	/* save in overlap[64-127] */
 	} while (over0 < over1);
 	
 	/* over0 now points at overlap[128] */
@@ -464,22 +452,21 @@
 		over1 = over0 + 128 - 1;
 		buf0 += 64;
 		buf1 = buf0 - 1;
-		wndCurr -= 128;
+		wndCurr -= WINDOW_WORDS(128);
 		do {
-			w0 = *wndCurr++;	/* W[0], W[1], ...W[63] */
-			w1 = *wndCurr++;	/* W[127], W[126], ... W[64] */
+			WINDOW_LOAD(w0, w1, wndCurr);	/* w0: W[0], W[1], ...W[63]; w1: W[127], W[126], ... W[64] */
 			in = *buf0++;
 
-			f0 = MULSHIFT32(w0, in);
-			f1 = MULSHIFT32(w1, in);
+			f0 = WINDOW_MUL0(w0, in);
+			f1 = WINDOW_MUL1(w1, in);
 
 			/* from last short block */
 			*(over0 - 128) -= f0;
 			*(over1 - 128)+= f1;
 
 			in = *buf1--;
-			*over1-- = MULSHIFT32(w0, in);
-			*over0++ = MULSHIFT32(w1, in);
+			*over1-- = WINDOW_MUL0(w0, in);
+			*over0++ = WINDOW_MUL1(w1, in);
 		} while (over0 < over1);
 	}
 
