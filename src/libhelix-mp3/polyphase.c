@@ -179,6 +179,62 @@ static inline void PolyphaseChannel(short *pcm, int *vbuf, const int *coefBase, 
 	}
 }
 
+#ifdef HELIX_MP3_16BIT_COEFS
+/* polyCoef16: Q14 pairs, products are formed like smlawb/smlawt (the low 16 bits of each product are dropped), which
+ * puts the sum at the scale of the 64-bit sum >> (32 - CSHIFT); ROUND16 adds back the mean of the dropped bits */
+#define ROUND16(nTerms)	((1 << (DEF_NFRACBITS - 1)) + (nTerms) / 2)
+
+static __inline int MulLo16(int v, int w)
+{
+	return (int)(((Word64)v * (short)w) >> 16);
+}
+
+static __inline int MulHi16(int v, int w)
+{
+	return (int)(((Word64)v * (w >> 16)) >> 16);
+}
+
+static inline void PolyphaseChannel16(short *pcm, int *vbuf, const int *coef, int step)
+{
+	int i, k, sum1, sum2;
+	int *vb1;
+
+	sum1 = ROUND16(16);
+	for (k = 0; k < 8; k++, coef++)
+		sum1 += MulLo16(vbuf[k], *coef) + MulHi16(vbuf[23 - k], *coef);
+	pcm[0] = ClipToShort(sum1, DEF_NFRACBITS);
+
+	vb1 = vbuf + VBUF_ROW_LENGTH*16;
+	sum1 = ROUND16(8);
+	for (k = 0; k < 8; k++, coef++)
+		sum1 += MulLo16(vb1[k], *coef);
+	pcm[16*step] = ClipToShort(sum1, DEF_NFRACBITS);
+
+	vb1 = vbuf + VBUF_ROW_LENGTH;
+	pcm += step;
+	for (i = 15; i > 0; i--) {
+		sum1 = sum2 = ROUND16(16);
+		for (k = 0; k < 8; k++, coef += 2) {
+			sum1 += MulLo16(vb1[k], coef[0]) + MulHi16(vb1[23 - k], coef[0]);
+			sum2 += MulLo16(vb1[k], coef[1]) + MulHi16(vb1[23 - k], coef[1]);
+		}
+		vb1 += VBUF_ROW_LENGTH;
+		pcm[0] = ClipToShort(sum1, DEF_NFRACBITS);
+		pcm[2*i*step] = ClipToShort(sum2, DEF_NFRACBITS);
+		pcm += step;
+	}
+}
+
+void PolyphaseMono(short *pcm, int *vbuf, const int *coefBase)
+{
+	PolyphaseChannel16(pcm, vbuf, coefBase, 1);
+}
+
+void PolyphaseInterleaved(short *pcm, int *vbuf, const int *coefBase)
+{
+	PolyphaseChannel16(pcm, vbuf, coefBase, 2);
+}
+#else
 void PolyphaseMono(short *pcm, int *vbuf, const int *coefBase)
 {
 	PolyphaseChannel(pcm, vbuf, coefBase, 1);
@@ -188,5 +244,6 @@ void PolyphaseInterleaved(short *pcm, int *vbuf, const int *coefBase)
 {
 	PolyphaseChannel(pcm, vbuf, coefBase, 2);
 }
+#endif
 
 #endif

@@ -109,6 +109,7 @@
 #define uniqueIDTab			STATNAME(uniqueIDTab)
 #define	coef32				STATNAME(coef32)
 #define	polyCoef			STATNAME(polyCoef)
+#define	polyCoef16			STATNAME(polyCoef16)
 #define	csa					STATNAME(csa)
 #define	imdctWin			STATNAME(imdctWin)
 
@@ -305,5 +306,13 @@ extern const int ISFIIP[2][2];
 extern const int csa[8][2];
 extern const int coef32[31];
 extern const int polyCoef[264];
+
+/* polytabs16.c */
+#ifdef HELIX_MP3_16BIT_COEFS
+extern const int polyCoef16[256];
+#define POLY_COEF	polyCoef16
+#else
+#define POLY_COEF	polyCoef
+#endif
 
 #endif	/* _CODER_H */

@@ -259,8 +259,80 @@
 	LDMFD    r13!,{r4-r11,pc}
 	.endm
 
+#ifdef HELIX_MP3_16BIT_COEFS
+@ polyCoef16 (polytabs16.c): smlawb/smlawt sum one product per cycle at the scale of the 64-bit sum >> 20; the rounding
+@ constant adds back the mean of the dropped low product bits (PolyphaseChannel16 of polyphase.c)
+	.equ	ROUND16_8, (1 << 5) + 4
+	.equ	ROUND16_16, (1 << 5) + 8
+
+	.macro CLIP16 sum
+	MOV      \sum,\sum,ASR #6
+	MOV      r12,\sum,ASR #31
+	CMP      r12,\sum,ASR #15
+	EORNE    \sum,r12,r14
+	.endm
+
+	.macro POLYPHASE_CHANNEL16 name, step, step_shift
+	.GLOBAL \name
+\name:
+	STMFD    r13!,{r4-r11,r14}
+	MOV      r14,#0x7f00
+	ORR      r14,r14,#0xff
+
+	MOV      r4,#ROUND16_16
+	.irp k, 0, 1, 2, 3, 4, 5, 6, 7
+	LDR      r8,[r2],#4
+	LDR      r10,[r1,#(4 * \k)]
+	LDR      r11,[r1,#(4 * (23 - \k))]
+	SMLAWB   r4,r10,r8,r4
+	SMLAWT   r4,r11,r8,r4
+	.endr
+	CLIP16 r4
+	STRH     r4,[r0,#0]
+
+	ADD      r3,r1,#(16 * VBUF_ROW_BYTES)
+	MOV      r4,#ROUND16_8
+	.irp k, 0, 1, 2, 3, 4, 5, 6, 7
+	LDR      r8,[r2],#4
+	LDR      r10,[r3,#(4 * \k)]
+	SMLAWB   r4,r10,r8,r4
+	.endr
+	CLIP16 r4
+	STRH     r4,[r0,#(16 * \step)]
+
+	ADD      r1,r1,#VBUF_ROW_BYTES
+	ADD      r0,r0,#\step
+	MOV      r3,#15
+\name\()_loop:
+	MOV      r4,#ROUND16_16
+	MOV      r6,#ROUND16_16
+	.irp k, 0, 1, 2, 3, 4, 5, 6, 7
+	LDR      r8,[r2],#4
+	LDR      r9,[r2],#4
+	LDR      r10,[r1,#(4 * \k)]
+	LDR      r11,[r1,#(4 * (23 - \k))]
+	SMLAWB   r4,r10,r8,r4
+	SMLAWB   r6,r10,r9,r6
+	SMLAWT   r4,r11,r8,r4
+	SMLAWT   r6,r11,r9,r6
+	.endr
+	ADD      r1,r1,#VBUF_ROW_BYTES
+	CLIP16 r4
+	CLIP16 r6
+	ADD      r5,r0,r3,LSL #(\step_shift + 1)
+	STRH     r6,[r5]
+	STRH     r4,[r0],#\step
+	SUBS     r3,r3,#1
+	BNE      \name\()_loop
+	LDMFD    r13!,{r4-r11,pc}
+	.endm
+
+	POLYPHASE_CHANNEL16 xmp3_PolyphaseMono, 2, 1
+	POLYPHASE_CHANNEL16 xmp3_PolyphaseInterleaved, 4, 2
+#else
 	POLYPHASE_CHANNEL xmp3_PolyphaseMono, 2, 1
 	POLYPHASE_CHANNEL xmp3_PolyphaseInterleaved, 4, 2
+#endif
 
 	.END
 

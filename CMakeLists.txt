@@ -28,6 +28,7 @@ if (DEFINED ESP_PLATFORM)
   option(HELIX_AAC_SBR_LP "AAC SBR of channel pairs in low power (real-valued) mode like the 3GPP reference (faster)" OFF)
   option(HELIX_AAC_HUFF_LUT "AAC spectral Huffman decoding with 11 KB of lookup tables (faster, same output)" OFF)
   option(HELIX_MP3_ARM_ASM "MP3 polyphase filter in ARM assembly" OFF)
+  option(HELIX_MP3_16BIT_COEFS "MP3 polyphase filter with 16-bit coefficients (faster, less accurate)" OFF)
   # desktop tests, see the "Desktop Tests" chapter in README.md
   option(HELIX_BUILD_TESTS "build the desktop tests (run them with ctest)" OFF)
   option(HELIX_SANITIZE "build the library and the tests with AddressSanitizer and UBSan" OFF)
@@ -66,6 +67,9 @@ if (DEFINED ESP_PLATFORM)
   endif()
   if (HELIX_AAC_HUFF_LUT)
     list(APPEND HELIX_DEFINES HELIX_AAC_HUFF_LUT)
+  endif()
+  if (HELIX_MP3_16BIT_COEFS)
+    list(APPEND HELIX_DEFINES HELIX_MP3_16BIT_COEFS)
   endif()
   if (HELIX_AAC_ARM_ASM OR HELIX_MP3_ARM_ASM)
     # the assembly files are empty unless their option is defined
@@ -131,8 +135,8 @@ if (DEFINED ESP_PLATFORM)
       # the same suite with parametric stereo and the ARMv5E paths (their C versions on the host)
       add_test(NAME host_suite_ps COMMAND env "EXTRA_CFLAGS=-DHELIX_FEATURE_AUDIO_CODEC_AAC_PS -DHELIX_AAC_ARMV5E"
         bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/host/run_tests.sh)
-      # and with low power SBR in channel pairs and the 16-bit coefficient mode
-      add_test(NAME host_suite_lp COMMAND env "EXTRA_CFLAGS=-DHELIX_AAC_SBR_LP -DHELIX_AAC_16BIT_COEFS -DHELIX_AAC_ARMV5E"
+      # and with low power SBR in channel pairs and the 16-bit coefficient modes
+      add_test(NAME host_suite_lp COMMAND env "EXTRA_CFLAGS=-DHELIX_AAC_SBR_LP -DHELIX_AAC_16BIT_COEFS -DHELIX_AAC_ARMV5E -DHELIX_MP3_16BIT_COEFS"
         bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/host/run_tests.sh)
       # optional inputs: see the "Desktop Tests" documentation
       set(HELIX_SUITE_ENV "")

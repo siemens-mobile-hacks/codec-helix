@@ -79,7 +79,7 @@ int Subband(MP3DecInfo *mp3DecInfo, short *pcmBuf)
 			for (i = 0; i < NBANDS; i++)
 				l[i] = (l[i] >> 1) + (r[i] >> 1);
 			FDCT32(l, sbi->vbuf, sbi->vindex, (b & 0x01), gb);
-			PolyphaseMono(pcmBuf, sbi->vbuf + sbi->vindex + VBUF_PARITY_LENGTH * (b & 0x01), polyCoef);
+			PolyphaseMono(pcmBuf, sbi->vbuf + sbi->vindex + VBUF_PARITY_LENGTH * (b & 0x01), POLY_COEF);
 			sbi->vindex = (sbi->vindex - (b & 0x01)) & 7;
 			pcmBuf += NBANDS;
 		}
@@ -92,7 +92,7 @@ int Subband(MP3DecInfo *mp3DecInfo, short *pcmBuf)
 			for (b = 0; b < BLOCK_SIZE; b++) {
 				FDCT32(mi->outBuf[ch][b], vbuf, sbi->vindex, (b & 0x01), mi->gb[ch]);
 				PolyphaseInterleaved(pcmBuf + ch + b * 2 * NBANDS,
-					vbuf + sbi->vindex + VBUF_PARITY_LENGTH * (b & 0x01), polyCoef);
+					vbuf + sbi->vindex + VBUF_PARITY_LENGTH * (b & 0x01), POLY_COEF);
 				sbi->vindex = (sbi->vindex - (b & 0x01)) & 7;
 			}
 		}
@@ -100,7 +100,7 @@ int Subband(MP3DecInfo *mp3DecInfo, short *pcmBuf)
 		/* mono */
 		for (b = 0; b < BLOCK_SIZE; b++) {
 			FDCT32(mi->outBuf[0][b], sbi->vbuf, sbi->vindex, (b & 0x01), mi->gb[0]);
-			PolyphaseMono(pcmBuf, sbi->vbuf + sbi->vindex + VBUF_PARITY_LENGTH * (b & 0x01), polyCoef);
+			PolyphaseMono(pcmBuf, sbi->vbuf + sbi->vindex + VBUF_PARITY_LENGTH * (b & 0x01), POLY_COEF);
 			sbi->vindex = (sbi->vindex - (b & 0x01)) & 7;
 			pcmBuf += NBANDS;
 		}
