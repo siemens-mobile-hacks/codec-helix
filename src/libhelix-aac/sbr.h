@@ -363,7 +363,7 @@ typedef struct _PSInfoSBR {
 	int                   synthMixed;		/* AACSetDownmix: delayQMFS of the first channel of the pair holds the mix */
 	int                   delayQMFS[AAC_MAX_NCHANS][DELAY_SAMPS_QMFS];
 	int                   XBufDelay[AAC_MAX_NCHANS][HF_GEN][64][2];
-	int                   XBuf[32+8][64][2];
+	int                   XBuf[32+8][XBUF_BANDS][2];
 
 } PSInfoSBR;
 

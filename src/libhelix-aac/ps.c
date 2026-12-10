@@ -487,7 +487,7 @@ static void TransientGains(PSInfoPS *ps, const Word64 *power, int *gain)
  *
  * Outputs:     ApplyPSSlot: left channel of slot n in place in XBuf, right channel in ps->RRow
  **************************************************************************************/
-void ApplyPSBegin(PSInfoPS *ps, int (*XBuf)[64][2], int qmfBands)
+void ApplyPSBegin(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int qmfBands)
 {
 	int kTop, e, n, b, k, i, q;
 
@@ -553,7 +553,7 @@ static void StartEnvelope(PSInfoPS *ps, int e)
 	}
 }
 
-void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[64][2], int n)
+void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n)
 {
 	int s[10][2], gain[PS_PAR_BANDS];
 	Word64 power[PS_PAR_BANDS], p19;

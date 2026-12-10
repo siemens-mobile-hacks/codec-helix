@@ -106,6 +106,11 @@
 #define NUM_SYN_ID_BITS		3
 #define NUM_INST_TAG_BITS	4
 
+/* XBuf rows hold 64 bands and 4 unused ones: the row length of 17 cache lines spreads the columns (one band in all
+ * time slots, read by the LPC and envelope estimation) over all sets of a small data cache instead of 4 of them */
+#define XBUF_BANDS			68
+#define XBUF_STRIDE			(2 * XBUF_BANDS)
+
 #define EXT_SBR_DATA		0x0d
 #define EXT_SBR_DATA_CRC	0x0e
 

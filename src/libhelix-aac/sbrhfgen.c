@@ -89,10 +89,10 @@ void CVKernel1(int *XBuf, int *accBuf)
 
 	x0re = XBuf[0];
 	x0im = XBuf[1];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 	x1re = XBuf[0];
 	x1im = XBuf[1];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 
 	p01re.w64 = p01im.w64 = 0;
 	p12re.w64 = p12im.w64 = 0;
@@ -119,7 +119,7 @@ void CVKernel1(int *XBuf, int *accBuf)
 		p11re.w64 = MADD64(p11re.w64,  x0re, x0re);
 		p11re.w64 = MADD64(p11re.w64,  x0im, x0im);
 
-		XBuf += (2*64);
+		XBuf += XBUF_STRIDE;
 	}
 	/* these can be derived by slight changes to account for boundary conditions */
 	p12re.w64 += p01re.w64;
@@ -149,9 +149,9 @@ static void CVKernel1LP(int *XBuf, int *accBuf)
 	int n, x0, x1;
 
 	x0 = XBuf[0];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 	x1 = XBuf[0];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 
 	p01re.w64 = p11re.w64 = 0;
 	p12re.w64 = MADD64(0, x1, x0);
@@ -161,7 +161,7 @@ static void CVKernel1LP(int *XBuf, int *accBuf)
 		x1 = XBuf[0];
 		p01re.w64 = MADD64(p01re.w64, x1, x0);
 		p11re.w64 = MADD64(p11re.w64, x0, x0);
-		XBuf += (2*64);
+		XBuf += XBUF_STRIDE;
 	}
 	p12re.w64 += p01re.w64;
 	p12re.w64 = MADD64(p12re.w64, x1, -x0);
@@ -295,10 +295,10 @@ void CVKernel2(int *XBuf, int *accBuf)
 
 	x0re = XBuf[0];
 	x0im = XBuf[1];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 	x1re = XBuf[0];
 	x1im = XBuf[1];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 
 	for (n = (NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6); n != 0; n--) {
 		/* 6 input, 2*2 acc, 1 ptr, 1 loop counter = 12 registers (use same for x0im, -x0im) */
@@ -314,7 +314,7 @@ void CVKernel2(int *XBuf, int *accBuf)
 		x0im = x1im;
 		x1re = x2re;
 		x1im = x2im;
-		XBuf += (2*64);
+		XBuf += XBUF_STRIDE;
 	}
 
 	accBuf[0] = p02re.r.lo32;
@@ -333,15 +333,15 @@ static void CVKernel2LP(int *XBuf, int *accBuf)
 
 	p02re.w64 = 0;
 	x0 = XBuf[0];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 	x1 = XBuf[0];
-	XBuf += (2*64);
+	XBuf += XBUF_STRIDE;
 	for (n = (NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6); n != 0; n--) {
 		x2 = XBuf[0];
 		p02re.w64 = MADD64(p02re.w64, x2, x0);
 		x0 = x1;
 		x1 = x2;
-		XBuf += (2*64);
+		XBuf += XBUF_STRIDE;
 	}
 	accBuf[0] = p02re.r.lo32;
 	accBuf[1] = p02re.r.hi32;
@@ -453,9 +453,9 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
 		nd = 3 - gb;
 		for (n1 = (NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6 + 2); n1 != 0; n1--) {
 			XBuf[0] >>= nd;	XBuf[1] >>= nd;
-			XBuf += (2*64);
+			XBuf += XBUF_STRIDE;
 		}
-		XBuf -= (2*64*(NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6 + 2));
+		XBuf -= (XBUF_STRIDE*(NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6 + 2));
 	}
 	
 	/* calculate covariance elements */
@@ -561,7 +561,7 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
 		nd = 3 - gb;
 		for (n1 = (NUM_TIME_SLOTS*SAMPLES_PER_SLOT + 6 + 2); n1 != 0; n1--) {
 			XBuf[0] <<= nd;	XBuf[1] <<= nd;
-			XBuf += (2*64);
+			XBuf += XBUF_STRIDE;
 		}
 	}
 }
@@ -570,8 +570,8 @@ static void CalcLPCoefs(int *XBuf, int *a0re, int *a0im, int *a1re, int *a1im, i
  * (complex, Q28 coefficients), rows 64 complex samples apart; returns the guard bit mask of the new samples */
 static int PatchSlots(const int *XBufLo, int *XBufHi, int n, int a0re, int a0im, int a1re, int a1im)
 {
-	int x2re = XBufLo[-2*128 + 0], x2im = XBufLo[-2*128 + 1];
-	int x1re = XBufLo[-128 + 0], x1im = XBufLo[-128 + 1];
+	int x2re = XBufLo[-2*XBUF_STRIDE + 0], x2im = XBufLo[-2*XBUF_STRIDE + 1];
+	int x1re = XBufLo[-XBUF_STRIDE + 0], x1im = XBufLo[-XBUF_STRIDE + 1];
 	int gbMask = 0;
 
 	for (; n > 0; n--) {
@@ -587,7 +587,7 @@ static int PatchSlots(const int *XBufLo, int *XBufHi, int n, int a0re, int a0im,
 		ACCim += MULSHIFT32(x1re, a0im) + MULSHIFT32(x1im, a0re);
 		x1re = XBufLo[0];	/* RE{XBuf[n]} */
 		x1im = XBufLo[1];	/* IM{XBuf[n]} */
-		XBufLo += (64*2);
+		XBufLo += XBUF_STRIDE;
 
 		/* lost 4 fbits when scaling by a0re/im, a1re/im (Q28) */
 		CLIP_2N_SHIFT30(ACCre, 4);
@@ -597,7 +597,7 @@ static int PatchSlots(const int *XBufLo, int *XBufHi, int n, int a0re, int a0im,
 
 		XBufHi[0] = ACCre;
 		XBufHi[1] = ACCim;
-		XBufHi += (64*2);
+		XBufHi += XBUF_STRIDE;
 
 		gbMask |= FASTABS(ACCre) | FASTABS(ACCim);
 	}
@@ -608,7 +608,7 @@ static int PatchSlots(const int *XBufLo, int *XBufHi, int n, int a0re, int a0im,
 /* PatchSlots for low power SBR: real samples and coefficients (IM{XBuf} stays 0) */
 static int PatchSlotsLP(const int *XBufLo, int *XBufHi, int n, int a0, int a1)
 {
-	int x2 = XBufLo[-2*128], x1 = XBufLo[-128];
+	int x2 = XBufLo[-2*XBUF_STRIDE], x1 = XBufLo[-XBUF_STRIDE];
 	int gbMask = 0;
 
 	for (; n > 0; n--) {
@@ -616,11 +616,11 @@ static int PatchSlotsLP(const int *XBufLo, int *XBufHi, int n, int a0, int a1)
 
 		x2 = x1;
 		x1 = XBufLo[0];
-		XBufLo += (64*2);
+		XBufLo += XBUF_STRIDE;
 		CLIP_2N_SHIFT30(acc, 4);
 		acc += x1;
 		XBufHi[0] = acc;
-		XBufHi += (64*2);
+		XBufHi += XBUF_STRIDE;
 		gbMask |= FASTABS(acc);
 	}
 	return gbMask;
@@ -790,8 +790,8 @@ void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRCha
 				for (i = iStart; i < iEnd; i++) {
 					XBufHi[0] = XBufLo[0];
 					XBufHi[1] = XBufLo[1];
-					XBufLo += (64*2); 
-					XBufHi += (64*2);
+					XBufLo += XBUF_STRIDE;
+					XBufHi += XBUF_STRIDE;
 				}
 			}
 			k++;	/* high QMF band */

@@ -108,14 +108,14 @@ static void EstimateEnvelope(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid
 			if (LOW_POWER(psi)) {
 				/* real samples (IM{XBuf} = 0) */
 				for (i = iStart; i < iEnd; i++) {
-					xre = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += 2*64;
+					xre = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += XBUF_STRIDE;
 					eCurr.w64 = MADD64(eCurr.w64, xre, xre);
 				}
 			} else {
 				for (i = iStart; i < iEnd; i++) {
 					/* scale to int before calculating power (precision not critical, and avoids overflow) */
 					xre = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += 1;
-					xim = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += (2*64 - 1);
+					xim = (*XBuf) >> FBITS_OUT_QMFA;	XBuf += (XBUF_STRIDE - 1);
 					eCurr.w64 = MADD64(eCurr.w64, xre, xre);
 					eCurr.w64 = MADD64(eCurr.w64, xim, xim);
 				}

@@ -100,8 +100,8 @@ typedef struct _PSInfoPS {
 void InitPS(PSInfoPS *ps);
 void ResetPSProcessing(PSInfoPS *ps);
 int ParsePSData(BitStreamInfo *bsi, PSInfoPS *ps, int bitsLeft);
-void ApplyPSBegin(PSInfoPS *ps, int (*XBuf)[64][2], int qmfBands);
-void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[64][2], int n);
+void ApplyPSBegin(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int qmfBands);
+void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n);
 void ApplyPSEnd(PSInfoPS *ps);
 
 extern const int psMixHA[46][8][4];
