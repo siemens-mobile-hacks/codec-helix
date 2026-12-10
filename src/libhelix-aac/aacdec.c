@@ -509,6 +509,9 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 			aacDecInfo->rawSampleBuf[1] = aacDecInfo->rawSampleBuf[0];
 
 #ifdef AAC_ENABLE_SBR
+		/* SBR first found in a frame whose core went straight to 16-bit PCM (IMDCT) starts with the next frame */
+		if (aacDecInfo->sbrEnabled && !aacDecInfo->rawSampleBuf[0])
+			aacDecInfo->sbrEnabled = 0;
 		if (aacDecInfo->sbrEnabled && (aacDecInfo->currBlockID == AAC_ID_FIL || aacDecInfo->currBlockID == AAC_ID_LFE)) {
 			if (aacDecInfo->currBlockID == AAC_ID_LFE)
 				elementChansSBR = elementNumChans[AAC_ID_LFE];

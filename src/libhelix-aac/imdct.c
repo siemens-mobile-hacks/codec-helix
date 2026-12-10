@@ -48,8 +48,6 @@
 
 #define RND_VAL		(1 << (FBITS_OUT_IMDCT-1))
 
-#ifndef AAC_ENABLE_SBR
-
 /**************************************************************************************
  * Function:    DecWindowOverlap
  *
@@ -482,8 +480,6 @@
 	} while (i);
 }
 
-#endif	/* !AAC_ENABLE_SBR */
-
 /* AACSetDownmix for a stereo element, after TNS and before IMDCT: with a common window (both channels use the same
  * window sequence and shape) and no SBR in the stream (sbrEnabled is only known after the element, sbrPresent from
  * the frames before), channel 0 gets the spectrum (L + R) / 2 and returns 1, IMDCT then runs for
@@ -565,6 +561,19 @@ void WriteDeferredPCM(AACDecInfo *aacDecInfo, short *outbuf)
 }
 #endif
 
+/* window, overlap-add, round to PCM - optimized for each window sequence */
+static void WindowOverlapPCM(PSInfoBase *psi, ICSInfo *icsInfo, int ch, int chOut, short *outbuf, int nChans)
+{
+	if (icsInfo->winSequence == 0)
+		DecWindowOverlap(psi->coef[ch], psi->overlap[chOut], outbuf, nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
+	else if (icsInfo->winSequence == 1)
+		DecWindowOverlapLongStart(psi->coef[ch], psi->overlap[chOut], outbuf, nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
+	else if (icsInfo->winSequence == 2)
+		DecWindowOverlapShort(psi->coef[ch], psi->overlap[chOut], outbuf, nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
+	else if (icsInfo->winSequence == 3)
+		DecWindowOverlapLongStop(psi->coef[ch], psi->overlap[chOut], outbuf, nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
+}
+
 /**************************************************************************************
  * Function:    IMDCT
  *
@@ -587,7 +596,8 @@ void WriteDeferredPCM(AACDecInfo *aacDecInfo, short *outbuf)
  *                we need to produce both clipped 16-bit PCM in outbuf AND
  *                unclipped 32-bit PCM in the SBR input buffer. In this case we make
  *                a separate pass over the 32-bit PCM to produce 16-bit PCM output.
- *                This inflicts a slight performance hit when decoding non-SBR files.
+ *              A stream without SBR so far skips that pass after its first frame: window + overlap clip to
+ *                16-bit PCM directly (AACDecode leaves SBR first found in such a frame to the next frame)
  **************************************************************************************/
 int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 {
@@ -613,6 +623,15 @@ int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 	}
 
 #ifdef AAC_ENABLE_SBR
+	if (!aacDecInfo->sbrPresent && !aacDecInfo->downmix && aacDecInfo->frameCount > 0) {
+		WindowOverlapPCM(psi, icsInfo, ch, chOut, outbuf, aacDecInfo->nChans);
+		aacDecInfo->rawSampleBuf[ch] = 0;
+		aacDecInfo->rawSampleBytes = 0;
+		aacDecInfo->rawSampleFBits = 0;
+		psi->prevWinShape[chOut] = icsInfo->winShape;
+		return 0;
+	}
+
 	/* window, overlap-add, don't clip to short (send to SBR decoder) 
 	 * store the decoded 32-bit samples in top half (second AAC_MAX_NSAMPS samples) of coef buffer
 	 */
@@ -639,15 +658,7 @@ int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 	aacDecInfo->rawSampleBytes = sizeof(int);
 	aacDecInfo->rawSampleFBits = FBITS_OUT_IMDCT;
 #else
-	/* window, overlap-add, round to PCM - optimized for each window sequence */
-	if (icsInfo->winSequence == 0)
-		DecWindowOverlap(psi->coef[ch], psi->overlap[chOut], outbuf, aacDecInfo->nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
-	else if (icsInfo->winSequence == 1)
-		DecWindowOverlapLongStart(psi->coef[ch], psi->overlap[chOut], outbuf, aacDecInfo->nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
-	else if (icsInfo->winSequence == 2)
-		DecWindowOverlapShort(psi->coef[ch], psi->overlap[chOut], outbuf, aacDecInfo->nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
-	else if (icsInfo->winSequence == 3)
-		DecWindowOverlapLongStop(psi->coef[ch], psi->overlap[chOut], outbuf, aacDecInfo->nChans, icsInfo->winShape, psi->prevWinShape[chOut]);
+	WindowOverlapPCM(psi, icsInfo, ch, chOut, outbuf, aacDecInfo->nChans);
 
 	aacDecInfo->rawSampleBuf[ch] = 0;
 	aacDecInfo->rawSampleBytes = 0;
