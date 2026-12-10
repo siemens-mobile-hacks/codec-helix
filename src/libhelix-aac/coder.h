@@ -157,6 +157,8 @@
 #define twidTabEven16                                   STATNAME(twidTabEven16)
 #define twidTabOdd16                                    STATNAME(twidTabOdd16)
 #define sinWindow16                                     STATNAME(sinWindow16)
+#define cos4sin4tab16                                   STATNAME(cos4sin4tab16)
+#define cos1sin1tab16                                   STATNAME(cos1sin1tab16)
 #define kbdWindow16                                     STATNAME(kbdWindow16)
 #define huffTabSpecLUT                                  STATNAME(huffTabSpecLUT)
 #define R4Core                                          STATNAME(R4Core)
@@ -392,6 +394,8 @@ extern const unsigned int twidTabEven16[4*6 + 16*6 + 64*6];
 extern const unsigned int twidTabOdd16[8*6 + 32*6 + 128*6];
 extern const unsigned int sinWindow16[(128 + 1024) / 2];
 extern const unsigned int kbdWindow16[(128 + 1024) / 2];
+extern const unsigned int cos4sin4tab16[(128 + 1024) * 3 / 4];
+extern const unsigned int cos1sin1tab16[514];
 
 /* Synthesis windows of DecWindowOverlap*: pairs of 16-bit coefficients in one word with HELIX_AAC_16BIT_COEFS,
  * otherwise two Q31 words. WINDOW_MUL0/1 scale like MULSHIFT32 by Q31: x * w / 2. */

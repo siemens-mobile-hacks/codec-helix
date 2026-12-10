@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Generates src/libhelix-aac/aactabs16.c: the long and short block FFT twiddles of R4Core and the sine and KBD
-synthesis windows (trigtabs.c) as 16-bit pairs for HELIX_AAC_16BIT_COEFS. Derived coefficients (r2 + 2 r3) are formed
-in 32 bits and rounded once; window values that round to 1.0 saturate to 0x7FFF."""
+"""Generates src/libhelix-aac/aactabs16.c: the long and short block FFT twiddles of R4Core, the pre- and post-multiply
+coefficients of DCT4 and the sine and KBD synthesis windows (trigtabs.c) as 16-bit pairs for HELIX_AAC_16BIT_COEFS.
+Derived coefficients (r2 + 2 r3, cos - sin) are formed in 32 bits and rounded once; window values that round to 1.0
+saturate to 0x7FFF."""
 import re
 import sys
 
@@ -40,6 +41,21 @@ for name, size in (("twidTabOdd", "8*6 + 32*6 + 128*6"), ("twidTabEven", "4*6 + 
 			words += [f"0x{pair(ws, wi):08X}u", f"0x{h16(ws + 2 * wi):08X}u"]
 		o.append("\t" + ", ".join(words) + ",")
 	o.append("};")
+pre = table(src, "cos4sin4tab[128 + 1024]")
+post = table(src, "cos1sin1tab[514]")
+assert len(pre) == 128 + 1024 and len(post) == 514
+o.append("/* PreMultiply: per two complex samples { cps2a | sin2a << 16 }, { cps2b | sin2b << 16 }, { cms2a | cms2b << 16 } */")
+o.append("const unsigned int cos4sin4tab16[(128 + 1024) * 3 / 4] = {")
+for i in range(0, len(pre), 4):
+	ca, sa, cb, sb = pre[i:i + 4]
+	o.append(f"\t0x{pair(ca, sa):08X}u, 0x{pair(cb, sb):08X}u, 0x{pair(ca - 2 * sa, cb - 2 * sb):08X}u,")
+o.append("};")
+o.append("/* PostMultiply: per coefficient pair { cps2 | sin2 << 16 }, { cms2 }, the layout of cos1sin1tab */")
+o.append("const unsigned int cos1sin1tab16[514] = {")
+for i in range(0, len(post), 2):
+	c, s = post[i:i + 2]
+	o.append(f"\t0x{pair(c, s):08X}u, 0x{h16(c - 2 * s):08X}u,")
+o.append("};")
 o.append("/* DecWindowOverlap*: per window pair { w0 | w1 << 16 }, short block window first */")
 for name in ("sinWindow", "kbdWindow"):
 	wnd = table(src, f"{name}[128 + 1024]")

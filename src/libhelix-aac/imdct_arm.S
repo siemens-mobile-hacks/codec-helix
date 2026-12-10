@@ -1,7 +1,8 @@
 /*
  * IMDCT kernels for ARMv5TE, the same arithmetic as the C versions:
  * PreMultiply and PostMultiply of DCT4 (dct4.c), the twiddle rotations around the FFT with MULSHIFT32 (high word of
- * smull), and WriteCorePCM16 (imdct.c), the rounding and saturation of 32-bit IMDCT output to 16-bit PCM.
+ * smull), or with HELIX_AAC_16BIT_COEFS with the 16-bit coefficients of aactabs16.c and smulw, and WriteCorePCM16
+ * (imdct.c), the rounding and saturation of 32-bit IMDCT output to 16-bit PCM.
  * The operand that a multiply overwrites is always its last one, as ARMv5 requires RdHi != Rm.
  */
 
@@ -26,8 +27,14 @@ raac_PreMultiply:
 	stmfd	sp!, {r4-r11, lr}
 	ldr		r2, =raac_cos4sin4tabOffset
 	ldr		r2, [r2, r0, lsl #2]
+#ifdef HELIX_AAC_16BIT_COEFS
+	ldr		r3, =raac_cos4sin4tab16
+	add		r2, r2, r2, lsl #1
+	add		r2, r3, r2					/* csptr = cos4sin4tab16 + offset * 3 / 4 words */
+#else
 	ldr		r3, =raac_cos4sin4tab
 	add		r2, r3, r2, lsl #2			/* csptr */
+#endif
 	cmp		r0, #0
 	moveq	r0, #NMDCT_SHORT
 	movne	r0, #NMDCT_LONG
@@ -35,6 +42,26 @@ raac_PreMultiply:
 	sub		r3, r3, #4					/* zbuf2 = zbuf1 + nmdct - 1 */
 	mov		r0, r0, lsr #2
 1:
+#ifdef HELIX_AAC_16BIT_COEFS
+	ldmia	r2!, {r4-r6}				/* cps2a | sin2a, cps2b | sin2b, cms2a | cms2b */
+	ldmia	r1, {r8, r11}				/* ar1, ai2 */
+	ldr		r10, [r3]					/* ai1 */
+	ldr		r9, [r3, #-4]				/* ar2 */
+	add		r12, r8, r10
+	smulwt	r12, r12, r4				/* t */
+	smulwb	r8, r8, r6
+	smulwb	r10, r10, r4
+	add		r8, r8, r12					/* z1 = cms2a ar1 + t */
+	sub		r10, r10, r12				/* z2 = cps2a ai1 - t */
+	stmia	r1!, {r8, r10}
+	add		r12, r9, r11
+	smulwt	r12, r12, r5				/* t */
+	smulwt	r9, r9, r6
+	smulwb	r11, r11, r5
+	add		r9, r9, r12					/* z1 = cms2b ar2 + t */
+	sub		r11, r11, r12				/* z2 = cps2b ai2 - t */
+	stmda	r3!, {r9, r11}				/* zbuf2[-1] = z1, zbuf2[0] = z2 */
+#else
 	ldmia	r2!, {r4-r7}				/* cps2a, sin2a, cps2b, sin2b */
 	ldmia	r1, {r8, r11}				/* ar1, ai2 */
 	ldr		r10, [r3]					/* ai1 */
@@ -58,6 +85,7 @@ raac_PreMultiply:
 	add		r9, r9, r12					/* z1 = MULSHIFT32(cms2, ar2) + t */
 	stmda	r3!, {r9, r11}				/* zbuf2[-1] = z1, zbuf2[0] = z2 */
 
+#endif
 	subs	r0, r0, #1
 	bne		1b
 	ldmfd	sp!, {r4-r11, pc}
@@ -79,6 +107,32 @@ raac_PostMultiply:
 	add		r1, r0, r11, lsl #2
 	sub		r1, r1, #4					/* fft2 = fft1 + nmdct - 1 */
 	mov		r11, r11, lsr #2
+#ifdef HELIX_AAC_16BIT_COEFS
+	ldr		r2, =raac_cos1sin1tab16
+	ldmia	r2, {r4, r5}				/* cps2 | sin2, cms2 */
+	add		r2, r2, r3
+1:
+	ldmia	r0, {r7, r8}				/* ar1, ai1 */
+	ldmda	r1, {r9, r10}				/* ar2, ai2 */
+	add		r12, r7, r8
+	smulwt	r12, r12, r4				/* t */
+	smulwb	r8, r8, r4
+	smulwb	r7, r7, r5
+	sub		r8, r12, r8					/* fft2[0] = t - cps2 ai1 */
+	add		r7, r12, r7					/* fft1[0] = t + cms2 ar1 */
+	ldmia	r2, {r4, r5}
+	add		r2, r2, r3
+	rsb		r10, r10, #0
+	add		r12, r9, r10
+	smulwt	r12, r12, r4				/* t */
+	smulwb	r10, r10, r4
+	smulwb	r9, r9, r5
+	sub		r10, r12, r10				/* fft2[-1] = t + cps2 ai2 */
+	add		r9, r12, r9					/* fft1[1] = t + cms2 ar2 */
+	stmia	r0!, {r7, r9}
+	str		r8, [r1], #-4
+	str		r10, [r1], #-4
+#else
 	ldr		r2, =raac_cos1sin1tab
 	ldmia	r2, {r4, r5}				/* cps2, sin2 */
 	add		r2, r2, r3
@@ -108,6 +162,7 @@ raac_PostMultiply:
 	stmia	r0!, {r7, r9}
 	str		r8, [r1], #-4
 	str		r10, [r1], #-4
+#endif
 	subs	r11, r11, #1
 	bne		1b
 	ldmfd	sp!, {r4-r11, pc}

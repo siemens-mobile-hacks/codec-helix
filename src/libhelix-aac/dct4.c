@@ -53,6 +53,69 @@ static const int postSkip[NUM_IMDCT_SIZES] PROGMEM = {15, 1};
 /* imdct_arm.S */
 void PreMultiply(int tabidx, int *zbuf1);
 void PostMultiply(int tabidx, int *fft1);
+#elif defined(HELIX_AAC_16BIT_COEFS)
+/* PreMultiply and PostMultiply below with the 16-bit coefficients of cos4sin4tab16 and cos1sin1tab16 */
+static void PreMultiply(int tabidx, int *zbuf1)
+{
+	int i, nmdct, ar1, ai1, ar2, ai2, t;
+	int *zbuf2;
+	const unsigned int *csptr;
+
+	nmdct = nmdctTab[tabidx];
+	zbuf2 = zbuf1 + nmdct - 1;
+	csptr = cos4sin4tab16 + cos4sin4tabOffset[tabidx] * 3 / 4;
+
+	for (i = nmdct >> 2; i != 0; i--) {
+		unsigned int wa = *csptr++, wb = *csptr++, wc = *csptr++;
+		ar1 = *(zbuf1 + 0);
+		ai2 = *(zbuf1 + 1);
+		ai1 = *(zbuf2 + 0);
+		ar2 = *(zbuf2 - 1);
+
+		t = SMULWT(ar1 + ai1, wa);
+		*zbuf1++ = SMULWB(ar1, wc) + t;	/* cos*ar1 + sin*ai1 */
+		*zbuf1++ = SMULWB(ai1, wa) - t;	/* cos*ai1 - sin*ar1 */
+
+		t = SMULWT(ar2 + ai2, wb);
+		*zbuf2-- = SMULWB(ai2, wb) - t;	/* cos*ai2 - sin*ar2 */
+		*zbuf2-- = SMULWT(ar2, wc) + t;	/* cos*ar2 + sin*ai2 */
+	}
+}
+
+static void PostMultiply(int tabidx, int *fft1)
+{
+	int i, nmdct, ar1, ai1, ar2, ai2, skipFactor, t;
+	int *fft2;
+	const unsigned int *csptr;
+	unsigned int w, cm;
+
+	nmdct = nmdctTab[tabidx];
+	csptr = cos1sin1tab16;
+	skipFactor = postSkip[tabidx];
+	fft2 = fft1 + nmdct - 1;
+
+	w = csptr[0];
+	cm = csptr[1];
+	csptr += skipFactor + 1;
+	for (i = nmdct >> 2; i != 0; i--) {
+		ar1 = *(fft1 + 0);
+		ai1 = *(fft1 + 1);
+		ar2 = *(fft2 - 1);
+		ai2 = *(fft2 + 0);
+
+		t = SMULWT(ar1 + ai1, w);
+		*fft2-- = t - SMULWB(ai1, w);	/* sin*ar1 - cos*ai1 */
+		*fft1++ = t + SMULWB(ar1, cm);	/* cos*ar1 + sin*ai1 */
+		w = csptr[0];
+		cm = csptr[1];
+		csptr += skipFactor + 1;
+
+		ai2 = -ai2;
+		t = SMULWT(ar2 + ai2, w);
+		*fft2-- = t - SMULWB(ai2, w);	/* sin*ar1 - cos*ai1 */
+		*fft1++ = t + SMULWB(ar2, cm);	/* cos*ar1 + sin*ai1 */
+	}
+}
 #else
 /**************************************************************************************
  * Function:    PreMultiply
