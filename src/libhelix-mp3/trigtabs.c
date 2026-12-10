@@ -273,7 +273,7 @@ const int coef32[31] = {
  * also exploits symmetry: D[i] = -D[512 - i], for i = [1, 255]
  * 
  * polyCoef[256, 257, ... 263] are for special case of sample 16 (out of 0)
- *   see PolyphaseStereo() and PolyphaseMono()
+ *   see PolyphaseChannel() of polyphase.c
  */
 const int polyCoef[264] = {
 	/* shuffled vs. original from 0, 1, ... 15 to 0, 15, 2, 13, ... 14, 1 */

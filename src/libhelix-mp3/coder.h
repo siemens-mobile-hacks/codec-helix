@@ -87,7 +87,9 @@
 #define BLOCK_SIZE				18
 #define	NBANDS					32
 #define MAX_REORDER_SAMPS		((192-126)*3)		/* largest critical band for short blocks (see sfBandTable) */
-#define VBUF_LENGTH				(17 * 2 * NBANDS)	/* for double-sized vbuf FIFO */
+#define VBUF_ROW_LENGTH			NBANDS
+#define VBUF_PARITY_LENGTH		(17 * VBUF_ROW_LENGTH)
+#define VBUF_LENGTH				(2 * VBUF_PARITY_LENGTH)	/* per channel, for double-sized vbuf FIFO */
 
 /* additional external symbols to name-mangle for static linking */
 #define	SetBitstreamPointer	STATNAME(SetBitstreamPointer)
@@ -98,7 +100,7 @@
 #define	IntensityProcMPEG1	STATNAME(IntensityProcMPEG1)
 #define	IntensityProcMPEG2	STATNAME(IntensityProcMPEG2)
 #define PolyphaseMono		STATNAME(PolyphaseMono)
-#define PolyphaseStereo		STATNAME(PolyphaseStereo)
+#define PolyphaseInterleaved	STATNAME(PolyphaseInterleaved)
 #define FDCT32				STATNAME(FDCT32)
 
 #define	ISFMpeg1			STATNAME(ISFMpeg1)
@@ -290,7 +292,7 @@ extern const int quadTabMaxBits[2];
 extern "C" {
 #endif
 void PolyphaseMono(short *pcm, int *vbuf, const int *coefBase);
-void PolyphaseStereo(short *pcm, int *vbuf, const int *coefBase);
+void PolyphaseInterleaved(short *pcm, int *vbuf, const int *coefBase);
 #ifdef __cplusplus
 }
 #endif
