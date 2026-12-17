@@ -7,9 +7,10 @@
  *   - transform(): IMDCT, window and overlap of one channel; taken = the caller writes the 1024 PCM samples of the
  *     channel at pcm (stride outChans) itself, AACDecode() leaves them untouched.
  *   - sbr*(): low power SBR of a channel pair (HELIX_AAC_SBR_LP), see below.
+ *   - qmf*(): synthesis QMF of high-quality SBR in a mono element, with or without parametric stereo, see below.
  * An operation that is not taken leaves the step to Helix, with the same result as without AACSetDsp().
  * transform() is required. dequantize() may be NULL. With sbrAnalysis() NULL the SBR stays on the CPU and the other
- * sbr*() are not used; otherwise all of them are required.
+ * sbr*() are not used; otherwise all of them are required. The same holds for qmfStart() and the other qmf*().
  *
  * SBR of a channel pair runs as a chain of jobs while Helix decodes the core of the next frame:
  *   1. sbrAnalysis(half 0): QMF analysis of the first 16 slots of one channel; 0 = the CPU does the SBR of the pair.
@@ -21,6 +22,10 @@
  * Helix starts a step when sbrIdle() returns 1: from AACDecode() between its own steps, and from AACDspStep(), which a
  * caller runs whenever the processor may have finished a job. AACDspFinish() waits with sbrWait() for every step of
  * the pair. Operations do not fail towards Helix: a caller that loses its processor reports idle and writes silence.
+ *
+ * The synthesis QMF of a frame: qmfStart(), qmfSynthesis() for each of the 32 time slots, qmfFinish(). The PCM is
+ * complete when qmfFinish() returns. The caller keeps the delay lines of both channels from frame to frame; when it
+ * declines a frame after others that it took, Helix goes on with its own lines, which miss those frames.
  */
 #ifndef _AACDSP_H
 #define _AACDSP_H
@@ -81,6 +86,15 @@ typedef struct _AACDspOps {
 	void (*sbrSynthesis)(void *context, int ch, int bandsBefore, int border, int bandsFrom, int exponent);
 	/* mix: average with the samples already at pcm (mono output of the pair) */
 	void (*sbrPcm)(void *context, int ch, short *pcm, int stride, int mix);
+
+	/* returns 1 if the caller takes the frame; chans: 2 with parametric stereo, else 1 */
+	int (*qmfStart)(void *context, int chans);
+	/* next time slot: complex subband values {re, im} of left and, with 2 channels, of right; the bands from bands on
+	 * are zero. Its 64 samples go to pcm at stride, those of right to pcm + 1. */
+	void (*qmfSynthesis)(void *context, const int *left, const int *right, int bands, short *pcm, int stride);
+	void (*qmfFinish)(void *context);
+	/* between frames: the delay line of channel ch (0 = left) starts empty */
+	void (*qmfReset)(void *context, int ch);
 } AACDspOps;
 
 #endif	/* _AACDSP_H */

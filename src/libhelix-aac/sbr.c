@@ -302,6 +302,33 @@ static void SynthesizeSlot(AACDecInfo *aacDecInfo, PSInfoSBR *psi, int psApply, 
 	QMFSynthesis(psi->XBuf[l + HF_ADJ][0], psi->delayQMFS[chIdx], &(psi->delayIdxQMFS[chIdx]), qmfsBands, outptr, outStride);
 }
 
+#ifdef HELIX_AAC_DSP
+static void ResetDspDelay(AACDecInfo *aacDecInfo, int ch)
+{
+	if (aacDecInfo->dspOps && aacDecInfo->dspOps->qmfStart)
+		aacDecInfo->dspOps->qmfReset(aacDecInfo->dspContext, ch);
+}
+
+/* step 4 for time slot l on the caller (aacdsp.h), like SynthesizeSlot() */
+static void DspSynthesizeSlot(AACDecInfo *aacDecInfo, PSInfoSBR *psi, int psApply, int l, int qmfsBands, short *outptr,
+	int outStride)
+{
+	const int *right = 0;
+#ifdef AAC_ENABLE_PS
+	PSInfoPS *ps = (PSInfoPS *)aacDecInfo->psInfoPS;
+
+	if (psApply) {
+		ApplyPSSlot(ps, psi->XBuf, l);
+		right = ps->RRow[0];
+	}
+#else
+	(void)psApply;
+#endif
+	aacDecInfo->dspOps->qmfSynthesis(aacDecInfo->dspContext, psi->XBuf[l + HF_ADJ][0], right, qmfsBands, outptr,
+		outStride);
+}
+#endif
+
 /* AACSetDownmix: the synthesis QMF of a channel pair switches between two channels and one for the mix; the
  * transform is linear, so the delay line of the mix is the mean of both, and both continue from the mix */
 static void SwitchSynthesisMix(PSInfoSBR *psi, int chBase, int mixed)
@@ -369,6 +396,9 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 	int *inbuf;
 	short *outptr;
 	int psApply = 0;
+#ifdef HELIX_AAC_DSP
+	int useDsp;
+#endif
 #ifdef AAC_ENABLE_PS
 	PSInfoPS *ps = (PSInfoPS *)aacDecInfo->psInfoPS;
 	int psOut;
@@ -432,6 +462,9 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 		ResetPSProcessing(ps);
 		for (k = 0; k < DELAY_SAMPS_QMFS; k++)
 			psi->delayQMFS[1][k] = 0;
+#ifdef HELIX_AAC_DSP
+		ResetDspDelay(aacDecInfo, 1);
+#endif
 	}
 	if (psOut)
 		outStride = 2;
@@ -520,6 +553,10 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 		}
 
 		/* step 4 - synthesis QMF */
+#ifdef HELIX_AAC_DSP
+		useDsp = chBlock == 1 && chBase == 0 && aacDecInfo->dspOps && aacDecInfo->dspOps->qmfStart &&
+			aacDecInfo->dspOps->qmfStart(aacDecInfo->dspContext, psApply ? 2 : 1);
+#endif
 		for (l = 0; l < 32; l++) {
 			if (upsampleOnly)
 				qmfsBands = 32;
@@ -531,10 +568,18 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 				qmfsBands = sbrFreq->kStart + sbrFreq->numQMFBands;
 			if (mixOut)
 				MixSlot(psi, aacDecInfo->sbrMixBuf, mixBands, chBase, ch, l, qmfsBands, outptr);
+#ifdef HELIX_AAC_DSP
+			else if (useDsp)
+				DspSynthesizeSlot(aacDecInfo, psi, psApply, l, qmfsBands, outptr, outStride);
+#endif
 			else
 				SynthesizeSlot(aacDecInfo, psi, psApply, chBase + ch, l, qmfsBands, outptr, outStride);
 			outptr += 64*outStride;
 		}
+#ifdef HELIX_AAC_DSP
+		if (useDsp)
+			aacDecInfo->dspOps->qmfFinish(aacDecInfo->dspContext);
+#endif
 
 #ifdef AAC_ENABLE_PS
 		if (psApply) {
@@ -601,6 +646,10 @@ int FlushCodecSBR(AACDecInfo *aacDecInfo)
 	psi = (PSInfoSBR *)(aacDecInfo->psInfoSBR);
 
 	InitSBRState(psi);
+#ifdef HELIX_AAC_DSP
+	ResetDspDelay(aacDecInfo, 0);
+	ResetDspDelay(aacDecInfo, 1);
+#endif
 #ifdef AAC_ENABLE_PS
 	if (aacDecInfo->psInfoPS)
 		InitPS((PSInfoPS *)aacDecInfo->psInfoPS);
