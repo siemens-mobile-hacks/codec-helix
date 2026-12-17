@@ -371,3 +371,62 @@ int DequantChannel(int *sampleBuf, int *workBuf, int *nonZeroBound, FrameHeader 
 	return CLZ(gbMask) - 1;
 }
 
+#ifdef HELIX_MP3_DSP
+/**************************************************************************************
+ * Function:    DequantSegments
+ *
+ * Description: the walk of DequantChannel() as a list of segments, for a dequantizer
+ *                that reads the quantized values in order
+ *
+ * Inputs:      nonZeroBound, frame header, side info and scale factors of the channel
+ *
+ * Outputs:     segs: input length, gain (gainI of DequantBlock), first output index and stride
+ *                (1 for long blocks, 3 for the reordered short blocks)
+ *
+ * Return:      number of segments
+ **************************************************************************************/
+int DequantSegments(MP3DspSegment *segs, int nonZeroBound, FrameHeader *fh, SideInfoSub *sis, ScaleFactorInfoSub *sfis)
+{
+	int i, n, cb, w, nSamps;
+	int cbEndL, cbStartS, cbEndS;
+	int sfactMultiplier, globalGain;
+
+	if (sis->blockType == 2) {
+		cbEndL = sis->mixedBlock ? (fh->ver == MPEG1 ? 8 : 6) : 0;
+		cbStartS = sis->mixedBlock ? 3 : 0;
+		cbEndS = 13;
+	} else {
+		cbEndL = 22;
+		cbStartS = 13;
+		cbEndS = 13;
+	}
+	sfactMultiplier = 2 * (sis->sfactScale + 1);
+	globalGain = sis->globalGain + IMDCT_SCALE - ((fh->modeExt >> 1) ? 2 : 0);
+
+	i = n = 0;
+	for (cb = 0; cb < cbEndL && i < nonZeroBound; cb++) {
+		nSamps = fh->sfBand->l[cb + 1] - fh->sfBand->l[cb];
+		segs[n].len = nSamps;
+		segs[n].gain = 210 - globalGain + sfactMultiplier * (sfis->l[cb] + (sis->preFlag ? (int)preTab[cb] : 0));
+		segs[n].out = i;
+		segs[n].stride = 1;
+		n++;
+		i += nSamps;
+	}
+	if (cbStartS >= 12)
+		return n;
+
+	for (cb = cbStartS; cb < cbEndS && i < nonZeroBound; cb++) {
+		nSamps = fh->sfBand->s[cb + 1] - fh->sfBand->s[cb];
+		for (w = 0; w < 3; w++) {
+			segs[n].len = nSamps;
+			segs[n].gain = 210 - globalGain + 8*sis->subBlockGain[w] + sfactMultiplier*sfis->s[cb][w];
+			segs[n].out = i + w;
+			segs[n].stride = 3;
+			n++;
+		}
+		i += 3*nSamps;
+	}
+	return n;
+}
+#endif

@@ -204,6 +204,10 @@ int DecodeSBRBitstream(AACDecInfo *aacDecInfo, int chBase)
 	if (aacDecInfo->currBlockID != AAC_ID_FIL || (aacDecInfo->fillExtType != EXT_SBR_DATA && aacDecInfo->fillExtType != EXT_SBR_DATA_CRC))
 		return ERR_AAC_NONE;
 
+#ifdef AAC_DSP_SBR
+	/* the offloaded SBR of the previous frame still uses the SBR state */
+	DrainSBRDsp(aacDecInfo);
+#endif
 	/* an SBR fill element needs a channel slot: a second one after the last
 	 * SCE/CPE is invalid (and would index past the per-channel SBR state) */
 	if (chBase < 0 || chBase >= AAC_MAX_NCHANS)
@@ -433,7 +437,12 @@ int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf)
 		outStride = 2;
 #endif
 
-	for (ch = 0; ch < chBlock; ch++) {
+	ch = 0;
+#ifdef AAC_DSP_SBR
+	if (psi->lowPower && DspQueueSBR(aacDecInfo, psi, sbrFreq, chBase, upsampleOnly, outbuf + chBase, outStride, mixOut))
+		ch = chBlock;
+#endif
+	for (     ; ch < chBlock; ch++) {
 		sbrGrid = &(psi->sbrGrid[chBase + ch]);	
 		sbrChan = &(psi->sbrChan[chBase + ch]);
 

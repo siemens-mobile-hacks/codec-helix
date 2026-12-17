@@ -94,6 +94,10 @@ typedef struct _MP3DecInfo {
 
 	int part23Length[MAX_NGRAN][MAX_NCHAN];
 
+#ifdef HELIX_MP3_DSP
+	const MP3DspOps *dspOps;
+	void *dspContext;
+#endif
 } MP3DecInfo;
 
 typedef struct _SFBandTable {

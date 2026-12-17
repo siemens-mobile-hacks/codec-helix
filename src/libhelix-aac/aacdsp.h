@@ -1,0 +1,86 @@
+/*
+ * Offload of AAC filter banks, dequantization and SBR to a DSP or another processor (HELIX_AAC_DSP).
+ *
+ * AACSetDsp() hands steps of the following frames to the caller:
+ *   - dequantize(): a long-block channel element without TNS, pulse data or PNS; taken = the caller dequantizes the
+ *     element and applies its stereo processing, and must then take transform() of its channels.
+ *   - transform(): IMDCT, window and overlap of one channel; taken = the caller writes the 1024 PCM samples of the
+ *     channel at pcm (stride outChans) itself, AACDecode() leaves them untouched.
+ *   - sbr*(): low power SBR of a channel pair (HELIX_AAC_SBR_LP), see below.
+ * An operation that is not taken leaves the step to Helix, with the same result as without AACSetDsp().
+ * transform() is required. dequantize() may be NULL. With sbrAnalysis() NULL the SBR stays on the CPU and the other
+ * sbr*() are not used; otherwise all of them are required.
+ *
+ * SBR of a channel pair runs as a chain of jobs while Helix decodes the core of the next frame:
+ *   1. sbrAnalysis(half 0): QMF analysis of the first 16 slots of one channel; 0 = the CPU does the SBR of the pair.
+ *   2. sbrAnalysis(half 1): the other 16 slots, then 16-bit rows with one exponent per band and the covariances of
+ *      the low bands; sbrPackResult() reads the covariances and exponents.
+ *   3. sbrPatch(): high bands predicted from low bands, energies per envelope; sbrPatchResult() reads them.
+ *   4. sbrGain(): gains, noise and sines; sbrSynthesis(): QMF synthesis of the 32 slots.
+ *   5. sbrPcm(): the 2048 PCM samples of the channel; the second channel of the pair follows from step 1.
+ * Helix starts a step when sbrIdle() returns 1: from AACDecode() between its own steps, and from AACDspStep(), which a
+ * caller runs whenever the processor may have finished a job. AACDspFinish() waits with sbrWait() for every step of
+ * the pair. Operations do not fail towards Helix: a caller that loses its processor reports idle and writes silence.
+ */
+#ifndef _AACDSP_H
+#define _AACDSP_H
+
+#define AACDSP_MAX_BANDS		64
+#define AACDSP_SBR_MAX_SINES	8		/* per envelope in the sines of sbrGain() */
+
+/* scale factor band of a long block: coefficients [pos, pos + len), dequantizer gain sf - 100 */
+typedef struct _AACDspBand {
+	short pos;
+	short len;
+	short gain;
+} AACDspBand;
+
+/* mid/side (intensity = 0) or intensity stereo with the scale factor and sign of the right channel */
+typedef struct _AACDspStereoBand {
+	short pos;
+	short len;
+	short intensity;
+	short sf;
+	short negative;
+} AACDspStereoBand;
+
+typedef struct _AACDspElement {
+	int nChans;
+	int downmix;				/* stereo element into mono output: one transform() for both channels */
+	const int *coef[2];			/* quantized values */
+	int nBands[2];
+	AACDspBand bands[2][AACDSP_MAX_BANDS];
+	int nStereo;
+	AACDspStereoBand stereo[AACDSP_MAX_BANDS];
+} AACDspElement;
+
+typedef struct _AACDspOps {
+	/* returns 1 if the caller takes the element */
+	int (*dequantize)(void *context, const AACDspElement *element);
+	/* returns 1 if the caller takes the channel; coef: the coefficients unless dequantize() took them */
+	int (*transform)(void *context, int chOut, int outChans, int *coef, int winSequence, int winShape,
+		int prevWinShape, short *pcm);
+
+	/* SBR, ch counts the channels of the stream; samples have fBits fraction bits */
+	int (*sbrIdle)(void *context);
+	void (*sbrWait)(void *context);
+	int (*sbrAnalysis)(void *context, int ch, const int *samples, int fBits, int lowBands, int half);
+	/* covariances: p01 p11 p12 p22 p02 per low band; exponents of the 64 bands */
+	void (*sbrPackResult)(void *context, int lowBands, int *covariances, signed char *exponents);
+	/* patches: 4 words per high band {source band, a0, a1 (Q14, chirp applied), 1 = plain copy};
+	 * borders: rows of the numEnv + 1 envelope borders */
+	void (*sbrPatch)(void *context, int kStart, int highBands, int rowStart, int rowEnd, const short *patches,
+		int numEnv, const short *borders);
+	/* energies: one per envelope and high band */
+	void (*sbrPatchResult)(void *context, int highBands, int numEnv, unsigned int *energies, signed char *exponents);
+	/* gains: 4 words per envelope and high band {gain mantissa, shift, noise mantissa, shift}; sines per envelope:
+	 * {count, (band - kStart + 1, value for even sine index, value for odd sine index) x AACDSP_SBR_MAX_SINES} */
+	void (*sbrGain)(void *context, int kStart, int highBands, int rowStart, int rowEnd, int numEnv,
+		const short *gains, const short *sines, const signed char *outExponents, int noiseIndex, int sineIndex);
+	/* bandsBefore low bands up to row border, bandsFrom after it; exponent of the synthesis input */
+	void (*sbrSynthesis)(void *context, int ch, int bandsBefore, int border, int bandsFrom, int exponent);
+	/* mix: average with the samples already at pcm (mono output of the pair) */
+	void (*sbrPcm)(void *context, int ch, short *pcm, int stride, int mix);
+} AACDspOps;
+
+#endif	/* _AACDSP_H */

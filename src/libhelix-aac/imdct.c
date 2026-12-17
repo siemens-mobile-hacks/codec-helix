@@ -612,6 +612,18 @@ int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 	icsInfo = (ch == 1 && psi->commonWin == 1) ? &(psi->icsInfo[0]) : &(psi->icsInfo[ch]);
 	outbuf += chOut;
 
+#ifdef HELIX_AAC_DSP
+	if (!aacDecInfo->sbrPresent && aacDecInfo->dspOps && aacDecInfo->dspOps->transform(aacDecInfo->dspContext, chOut,
+			aacDecInfo->downmixFrame ? 1 : aacDecInfo->nChans, psi->coef[ch], icsInfo->winSequence, icsInfo->winShape,
+			psi->prevWinShape[chOut], outbuf)) {
+		aacDecInfo->rawSampleBuf[ch] = 0;
+		aacDecInfo->rawSampleBytes = 0;
+		aacDecInfo->rawSampleFBits = 0;
+		psi->prevWinShape[chOut] = icsInfo->winShape;
+		return 0;
+	}
+#endif
+
 	/* optimized type-IV DCT (operates inplace) */
 	if (icsInfo->winSequence == 2) {
 		/* 8 short blocks */

@@ -43,6 +43,9 @@
 
 #include "string.h"
 //#include "hlxclib/string.h"		/* for memmove, memcpy (can replace with different implementations if desired) */
+#ifdef HELIX_MP3_DSP
+#include "coder.h"
+#endif
 #include "mp3common.h"	/* includes mp3dec.h (public API) and internal, platform-independent API */
 
 
@@ -277,6 +280,48 @@ static void MP3ClearBadFrame(MP3DecInfo *mp3DecInfo, short *outbuf)
 		outbuf[i] = 0;
 }
 
+#ifdef HELIX_MP3_DSP
+/**************************************************************************************
+ * Function:    MP3SetDsp
+ *
+ * Description: hands the dequantization and synthesis of the following granules to the caller (mp3dsp.h)
+ *
+ * Inputs:      valid MP3 decoder instance pointer (HMP3Decoder), operations or NULL to decode on the CPU,
+ *                context passed to the operations
+ **************************************************************************************/
+void MP3SetDsp(HMP3Decoder hMP3Decoder, const MP3DspOps *ops, void *context)
+{
+	MP3DecInfo *mp3DecInfo = (MP3DecInfo *)hMP3Decoder;
+
+	if (!mp3DecInfo)
+		return;
+	mp3DecInfo->dspOps = ops;
+	mp3DecInfo->dspContext = context;
+}
+
+/* granule without intensity stereo: offered to the dequantize operation */
+static int DspDequant(MP3DecInfo *mp3DecInfo, int gr)
+{
+	FrameHeader *fh = (FrameHeader *)(mp3DecInfo->FrameHeaderPS);
+	SideInfo *si = (SideInfo *)(mp3DecInfo->SideInfoPS);
+	ScaleFactorInfo *sfi = (ScaleFactorInfo *)(mp3DecInfo->ScaleFactorInfoPS);
+	HuffmanInfo *hi = (HuffmanInfo *)(mp3DecInfo->HuffmanInfoPS);
+	MP3DspChannel ch[MAX_NCHAN];
+	int c;
+
+	if (fh->modeExt & 0x01)
+		return 0;
+	for (c = 0; c < mp3DecInfo->nChans; c++) {
+		ch[c].huff = hi->huffDecBuf[c];
+		ch[c].nSegs = DequantSegments(ch[c].segs, hi->nonZeroBound[c], fh, &si->sis[gr][c], &sfi->sfis[gr][c]);
+		ch[c].blockType = si->sis[gr][c].blockType;
+		ch[c].mixedBlock = si->sis[gr][c].mixedBlock;
+	}
+	return mp3DecInfo->dspOps->dequantize(mp3DecInfo->dspContext, ch, mp3DecInfo->nChans, MP3OutChans(mp3DecInfo),
+		fh->modeExt >> 1);
+}
+#endif
+
 /**************************************************************************************
  * Function:    MP3Decode
  *
@@ -464,6 +509,10 @@ int MP3Decode(HMP3Decoder hMP3Decoder, unsigned char **inbuf, int *bytesLeft, sh
 		#ifdef PROFILE
 			time = systime_get();
 		#endif
+#ifdef HELIX_MP3_DSP
+		if (mp3DecInfo->dspOps && mp3DecInfo->dspOps->dequantize && DspDequant(mp3DecInfo, gr))
+			continue;
+#endif
 		/* dequantize coefficients, decode stereo, reorder short blocks */
 		if (Dequantize(mp3DecInfo, gr) < 0) {
 			MP3ClearBadFrame(mp3DecInfo, outbuf);
@@ -474,6 +523,16 @@ int MP3Decode(HMP3Decoder hMP3Decoder, unsigned char **inbuf, int *bytesLeft, sh
 			printf("Dequantize: %i ms\n", time);
 		#endif
 
+#ifdef HELIX_MP3_DSP
+		if (mp3DecInfo->dspOps) {
+			HuffmanInfo *hi = (HuffmanInfo *)(mp3DecInfo->HuffmanInfoPS);
+			SideInfo *si = (SideInfo *)(mp3DecInfo->SideInfoPS);
+			for (ch = 0; ch < mp3DecInfo->nChans; ch++)
+				mp3DecInfo->dspOps->synthesize(mp3DecInfo->dspContext, ch, mp3DecInfo->nChans, MP3OutChans(mp3DecInfo),
+					hi->huffDecBuf[ch], hi->nonZeroBound[ch], si->sis[gr][ch].blockType, si->sis[gr][ch].mixedBlock);
+			continue;
+		}
+#endif
 		/* alias reduction, inverse MDCT, overlap-add, frequency inversion */
 		for (ch = 0; ch < mp3DecInfo->nChans; ch++)
 		{

@@ -379,3 +379,72 @@ int DeinterleaveShortBlocks(AACDecInfo *aacDecInfo, int ch)
 	/* not used for this implementation - short block deinterleaving performed during Huffman decoding */
 	return ERR_AAC_NONE;
 }
+
+#ifdef HELIX_AAC_DSP
+/* long-block element without TNS, pulse data or PNS: offers its scale factor bands and stereo bands to dequantize() */
+int DspDequantElement(AACDecInfo *aacDecInfo, int nChans)
+{
+	PSInfoBase *psi = (PSInfoBase *)(aacDecInfo->psInfoBase);
+	AACDspElement *el = &psi->dqElement;
+	const int *sfbTab = sfBandTabLong + sfBandTabLongOffset[psi->sampRateIdx];
+	int ch, sfb, msOffset;
+	const unsigned char *msPtr;
+	unsigned char msMask;
+
+	if (nChans < 1 || nChans > 2 || (aacDecInfo->downmix && nChans == 2 && psi->commonWin != 1))
+		return 0;
+	el->nChans = nChans;
+	el->downmix = aacDecInfo->downmix && nChans == 2;
+	for (ch = 0; ch < nChans; ch++) {
+		ICSInfo *icsInfo = (ch == 1 && psi->commonWin == 1) ? &(psi->icsInfo[0]) : &(psi->icsInfo[ch]);
+
+		if (icsInfo->winSequence == 2 || psi->tnsInfo[ch].tnsDataPresent || psi->pulseInfo[ch].pulseDataPresent)
+			return 0;
+		el->coef[ch] = psi->coef[ch];
+		el->nBands[ch] = 0;
+		for (sfb = 0; sfb < icsInfo->maxSFB; sfb++) {
+			int cb = psi->sfbCodeBook[ch][sfb];
+			AACDspBand *band;
+
+			if (cb == 13)
+				return 0;
+			if (cb < 1 || cb > 11)
+				continue;
+			band = &el->bands[ch][el->nBands[ch]++];
+			band->pos = sfbTab[sfb];
+			band->len = sfbTab[sfb + 1] - sfbTab[sfb];
+			band->gain = psi->scaleFactors[ch][sfb] - 100;
+		}
+	}
+
+	el->nStereo = 0;
+	if (nChans == 2 && psi->commonWin == 1) {
+		msOffset = 0;
+		msPtr = psi->msMaskBits;
+		msMask = *msPtr++;
+		for (sfb = 0; sfb < psi->icsInfo[0].maxSFB; sfb++) {
+			int cb = psi->sfbCodeBook[1][sfb];
+			int msBit = (psi->msMaskPresent == 1 && (msMask & 0x01)) || psi->msMaskPresent == 2;
+			AACDspStereoBand *band = &el->stereo[el->nStereo];
+
+			band->pos = sfbTab[sfb];
+			band->len = sfbTab[sfb + 1] - sfbTab[sfb];
+			if (cb == 14 || cb == 15) {
+				band->intensity = 1;
+				band->sf = psi->scaleFactors[1][sfb];
+				band->negative = ((cb & 0x01) == 0) ^ (psi->msMaskPresent == 1 && (msMask & 0x01));
+				el->nStereo++;
+			} else if (msBit) {
+				band->intensity = 0;
+				el->nStereo++;
+			}
+			msMask >>= 1;
+			if (++msOffset == 8) {
+				msMask = *msPtr++;
+				msOffset = 0;
+			}
+		}
+	}
+	return aacDecInfo->dspOps->dequantize(aacDecInfo->dspContext, el);
+}
+#endif

@@ -112,6 +112,8 @@
 #define CalcFreqTables					STATNAME(CalcFreqTables)
 #define AdjustHighFreq					STATNAME(AdjustHighFreq)
 #define GenerateHighFreq				STATNAME(GenerateHighFreq)
+#define DspGenerateHighFreq				STATNAME(DspGenerateHighFreq)
+#define DspAdjustHighFreq				STATNAME(DspAdjustHighFreq)
 #define DecodeSBREnvelope				STATNAME(DecodeSBREnvelope)
 #define DecodeSBRNoise					STATNAME(DecodeSBRNoise)
 #define UncoupleSBREnvelope				STATNAME(UncoupleSBREnvelope)
@@ -352,6 +354,36 @@ typedef struct _PSInfoSBR {
 	int                   sinesLP;					/* sinusoids in the current envelope */
 	int                   gNrgMant[MAX_QMF_BANDS];	/* boosted energy gain = gNrgMant * 2^gNrgExp */
 	int                   gNrgExp[MAX_QMF_BANDS];
+#ifdef AAC_DSP_SBR
+	/* SBR of a channel pair offloaded through AACDspOps (sbrdsp.c): exchange with its jobs */
+	int                   dspLpA0[64];
+	int                   dspLpA1[64];
+	int                   dspGain[MAX_NUM_ENV][MAX_QMF_BANDS];
+	int                   dspNoise[MAX_NUM_ENV][MAX_QMF_BANDS];
+	int                   dspSineE[MAX_NUM_ENV][MAX_QMF_BANDS + 2];
+	int                   dspSineO[MAX_NUM_ENV][MAX_QMF_BANDS + 2];
+	int                   dspCov[32 * 5];
+	unsigned int          dspEner[MAX_NUM_ENV * MAX_QMF_BANDS];
+	short                 dspPatch[MAX_QMF_BANDS * 4];
+	short                 dspGq[MAX_NUM_ENV * MAX_QMF_BANDS * 4];
+	short                 dspSines[MAX_NUM_ENV * (1 + 3 * AACDSP_SBR_MAX_SINES)];
+	signed char           dspE[64];
+	signed char           dspEo[64];
+	/* the queued channel pair (DspQueueSBR): stage of the current channel, 0 = nothing queued */
+	int                   dspStage;
+	int                   dspFrame;
+	int                   dspCh;
+	int                   dspChBase;
+	int                   dspFBits;
+	int                   dspUpsample;
+	int                   dspMix;
+	int                   dspStride;
+	int                   dspNb0;
+	int                   dspNb0Pair;
+	int                   dspNb1;
+	short                *dspOut;
+	int                   dspIn[2][1024];
+#endif
 #endif
 	int                   gFiltLast[MAX_QMF_BANDS];
 	int                   qFiltLast[MAX_QMF_BANDS];
@@ -378,6 +410,15 @@ void AdjustHighFreq(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq
 
 /* sbrhfgen.c */
 void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRChan *sbrChan, int ch);
+#ifdef AAC_DSP_SBR
+void DspGenerateHighFreq(PSInfoSBR *psi, SBRFreq *sbrFreq, SBRChan *sbrChan, const int *cov, short *ptab);
+void DspAdjustHighFreq(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRChan *sbrChan, int ch,
+	const unsigned int *ener, const signed char *e, short *gq, short *sines, signed char *eo, int *noise0, int *sin0);
+
+/* sbrdsp.c */
+int DspQueueSBR(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, int chBase, int upsampleOnly, short *outptr,
+	int outStride, int mixOut);
+#endif
 
 /* sbrhuff.c */
 void DecodeSBREnvelope(BitStreamInfo *bsi, PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRChan *sbrChan, int ch);

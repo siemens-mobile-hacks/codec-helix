@@ -146,6 +146,10 @@ typedef struct _AACFrameInfo {
 	int pnsUsed;
 } AACFrameInfo;
 
+#ifdef HELIX_AAC_DSP
+#include "aacdsp.h"
+#endif
+
 typedef void *HAACDecoder;
 
 /* public C API */
@@ -160,6 +164,11 @@ void AACSetPSEnable(HAACDecoder hAACDecoder, int enable);
 int AACSetDownmix(HAACDecoder hAACDecoder, int downmix);	/* needs HELIX_FEATURE_AUDIO_CODEC_AAC_SBR */
 int AACSetRawBlockParams(HAACDecoder hAACDecoder, int copyLast, AACFrameInfo *aacFrameInfo);
 int AACFlushCodec(HAACDecoder hAACDecoder);
+#ifdef HELIX_AAC_DSP
+void AACSetDsp(HAACDecoder hAACDecoder, const AACDspOps *ops, void *context);	/* NULL ops: no offload */
+void AACDspStep(HAACDecoder hAACDecoder);	/* starts the next SBR step if sbrIdle(), does not wait */
+void AACDspFinish(HAACDecoder hAACDecoder);	/* completes the SBR of the last frame */
+#endif
 
 #ifdef HELIX_CONFIG_AAC_GENERATE_TRIGTABS_FLOAT
 int AACInitTrigtabsFloat(void);

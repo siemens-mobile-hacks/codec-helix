@@ -61,6 +61,9 @@
 #if defined(HELIX_FEATURE_AUDIO_CODEC_AAC_PS) && defined(AAC_ENABLE_SBR)
 #  define AAC_ENABLE_PS
 #endif
+#if defined(HELIX_AAC_DSP) && defined(AAC_ENABLE_SBR) && defined(HELIX_AAC_SBR_LP)
+#  define AAC_DSP_SBR			/* SBR of channel pairs offloaded through AACDspOps */
+#endif
 
 #if !defined(ARDUINO) 
 #  if defined(__clang__)
@@ -184,6 +187,10 @@ typedef struct _AACDecInfo {
 	int pnsUsed;
 	int frameCount;
 
+#ifdef HELIX_AAC_DSP
+	const AACDspOps *dspOps;
+	void *dspContext;
+#endif
 } AACDecInfo;
 
 /* decoder functions which must be implemented for each platform */
@@ -203,6 +210,9 @@ int DecodeNextElement(AACDecInfo *aacDecInfo, unsigned char **buf, int *bitOffse
 int DecodeNoiselessData(AACDecInfo *aacDecInfo, unsigned char **buf, int *bitOffset, int *bitsAvail, int ch);
 
 int Dequantize(AACDecInfo *aacDecInfo, int ch);
+#ifdef HELIX_AAC_DSP
+int DspDequantElement(AACDecInfo *aacDecInfo, int nChans);
+#endif
 int StereoProcess(AACDecInfo *aacDecInfo);
 int DeinterleaveShortBlocks(AACDecInfo *aacDecInfo, int ch);
 int PNS(AACDecInfo *aacDecInfo, int ch);
@@ -218,6 +228,11 @@ void FreeSBR(AACDecInfo *aacDecInfo);
 int DecodeSBRBitstream(AACDecInfo *aacDecInfo, int chBase);
 int DecodeSBRData(AACDecInfo *aacDecInfo, int chBase, short *outbuf);
 int FlushCodecSBR(AACDecInfo *aacDecInfo);
+#ifdef AAC_DSP_SBR
+void PollSBRDsp(AACDecInfo *aacDecInfo);
+void DrainSBRDsp(AACDecInfo *aacDecInfo);
+void SettleSBRDsp(AACDecInfo *aacDecInfo);
+#endif
 
 /* aactabs.c - global ROM tables */
 extern const int sampRateTab[NUM_SAMPLE_RATES];

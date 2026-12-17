@@ -325,6 +325,9 @@ typedef struct _PSInfoBase {
     int                   prevWinShape[AAC_MAX_NCHANS];
     int                   overlapMixed;	/* downmix: overlap[0] holds (L + R) / 2, overlap[1] is unused */
 
+#ifdef HELIX_AAC_DSP
+    AACDspElement         dqElement;
+#endif
 } PSInfoBase;
 
 /* private implementation-specific functions */

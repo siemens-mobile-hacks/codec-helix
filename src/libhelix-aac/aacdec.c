@@ -309,6 +309,9 @@ int AACFlushCodec(HAACDecoder hAACDecoder)
 	aacDecInfo->tnsUsed = 0;
 	aacDecInfo->pnsUsed = 0;
 
+#ifdef AAC_DSP_SBR
+	DrainSBRDsp(aacDecInfo);
+#endif
 	/* reset internal codec state (flush overlap buffers, etc.) */
 	FlushCodec(aacDecInfo);
 #ifdef AAC_ENABLE_SBR
@@ -317,6 +320,47 @@ int AACFlushCodec(HAACDecoder hAACDecoder)
 
 	return ERR_AAC_NONE;
 }
+
+#ifdef HELIX_AAC_DSP
+/**************************************************************************************
+ * Function:    AACSetDsp
+ *
+ * Description: hands steps of the following frames to the caller (aacdsp.h)
+ *
+ * Inputs:      valid AAC decoder instance pointer (HAACDecoder), operations or NULL to decode on the CPU,
+ *                context passed to the operations
+ *
+ * Notes:       completes the SBR that the old operations still run
+ **************************************************************************************/
+void AACSetDsp(HAACDecoder hAACDecoder, const AACDspOps *ops, void *context)
+{
+	AACDecInfo *aacDecInfo = (AACDecInfo *)hAACDecoder;
+
+	if (!aacDecInfo)
+		return;
+#ifdef AAC_DSP_SBR
+	DrainSBRDsp(aacDecInfo);
+#endif
+	aacDecInfo->dspOps = ops;
+	aacDecInfo->dspContext = context;
+}
+
+void AACDspStep(HAACDecoder hAACDecoder)
+{
+#ifdef AAC_DSP_SBR
+	if (hAACDecoder)
+		PollSBRDsp((AACDecInfo *)hAACDecoder);
+#endif
+}
+
+void AACDspFinish(HAACDecoder hAACDecoder)
+{
+#ifdef AAC_DSP_SBR
+	if (hAACDecoder)
+		DrainSBRDsp((AACDecInfo *)hAACDecoder);
+#endif
+}
+#endif
 
 /**************************************************************************************
  * Function:    AACDecode
@@ -343,7 +387,7 @@ int AACFlushCodec(HAACDecoder hAACDecoder)
 int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, short *outbuf)
 {
 	int err, offset, bitOffset, bitsAvail, frameLen;
-	int ch, baseChan, elementChans, mixedChans;
+	int ch, baseChan, elementChans, mixedChans, dspElement;
 	unsigned char *inptr;
 	AACDecInfo *aacDecInfo = (AACDecInfo *)hAACDecoder;
 #ifdef AAC_ENABLE_SBR
@@ -455,16 +499,30 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
       			
 			if (err)
 				return err;
+#ifdef AAC_DSP_SBR
+			PollSBRDsp(aacDecInfo);
+#endif
+		}
 
+#ifdef HELIX_AAC_DSP
+		/* dequantize() takes the element with its stereo processing; transform() finds the coefficients there */
+		dspElement = aacDecInfo->dspOps && aacDecInfo->dspOps->dequantize && DspDequantElement(aacDecInfo, elementChans);
+#else
+		dspElement = 0;
+#endif
+		for (ch = 0; ch < elementChans && !dspElement; ch++) {
 			PROFILE_START("dequant");
 			if (Dequantize(aacDecInfo, ch))
 				return ERR_AAC_DEQUANT;
       PROFILE_END();
+#ifdef AAC_DSP_SBR
+			PollSBRDsp(aacDecInfo);
+#endif
 		}
 
     PROFILE_START("mid-side and intensity stereo");
 		/* mid-side and intensity stereo */
-		if (aacDecInfo->currBlockID == AAC_ID_CPE) {
+		if (aacDecInfo->currBlockID == AAC_ID_CPE && !dspElement) {
 			if (StereoProcess(aacDecInfo))
 				return ERR_AAC_STEREO_PROCESS;
 		}
@@ -472,7 +530,7 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 
 
 		/* PNS, TNS, inverse transform */
-		for (ch = 0; ch < elementChans; ch++) {
+		for (ch = 0; ch < elementChans && !dspElement; ch++) {
       PROFILE_START("PNS");
 			if (PNS(aacDecInfo, ch))
 				return ERR_AAC_PNS;
@@ -489,6 +547,9 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 			if (TNSFilter(aacDecInfo, ch))
 				return ERR_AAC_TNS;
       PROFILE_END();
+#ifdef AAC_DSP_SBR
+			PollSBRDsp(aacDecInfo);
+#endif
 		}
 
 		/* AACSetDownmix: a stereo element (channel pair) comes out mono, maybe with only one inverse transform */
@@ -503,6 +564,9 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 			if (IMDCT(aacDecInfo, ch, baseChan + ch, outbuf))
 				return ERR_AAC_IMDCT;
       PROFILE_END();
+#ifdef AAC_DSP_SBR
+			PollSBRDsp(aacDecInfo);
+#endif
 		}
 		/* SBR found later in the frame starts with the mono core in both channels */
 		if (mixedChans < elementChans)
@@ -552,6 +616,9 @@ int AACDecode(HAACDecoder hAACDecoder, unsigned char **inbuf, int *bytesLeft, sh
 			return ERR_AAC_INDATA_UNDERFLOW;
 	}
 
+#ifdef AAC_DSP_SBR
+	SettleSBRDsp(aacDecInfo);
+#endif
 	/* update pointers */
 	aacDecInfo->frameCount++;
 	*bytesLeft -= (inptr - *inbuf);

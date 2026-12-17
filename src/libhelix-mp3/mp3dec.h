@@ -116,9 +116,16 @@ typedef struct _MP3FrameInfo {
 	int version;
 } MP3FrameInfo;
 
+#ifdef HELIX_MP3_DSP
+#include "mp3dsp.h"
+#endif
+
 /* public API */
 HMP3Decoder MP3InitDecoder(void);
 void MP3FreeDecoder(HMP3Decoder hMP3Decoder);
+#ifdef HELIX_MP3_DSP
+void MP3SetDsp(HMP3Decoder hMP3Decoder, const MP3DspOps *ops, void *context);	/* NULL ops: no offload */
+#endif
 int MP3Decode(HMP3Decoder hMP3Decoder, unsigned char **inbuf, int *bytesLeft, short *outbuf, int useSize);
 
 void MP3GetLastFrameInfo(HMP3Decoder hMP3Decoder, MP3FrameInfo *mp3FrameInfo);

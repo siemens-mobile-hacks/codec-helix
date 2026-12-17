@@ -800,3 +800,177 @@ void GenerateHighFreq(PSInfoSBR *psi, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRCha
 }
 
 
+
+#ifdef AAC_DSP_SBR
+/* normalizes covariance sums to 30 bits, returns the shift (value = out * 2^shift) */
+static int DspNormalize(const int *sums, int count, int *out)
+{
+	unsigned int m = 0;
+	int i, sh;
+
+	for (i = 0; i < count; i++)
+		m |= (unsigned int)FASTABS(sums[i]);
+	/* bit length of the largest magnitude minus 30 */
+	sh = m ? 2 - CLZ(m) : -30;
+	for (i = 0; i < count; i++)
+		out[i] = sh >= 0 ? sums[i] >> sh : sums[i] << -sh;
+	return sh;
+}
+
+/* CalcLPCoefs (real part) from the DSP covariance sums p01 p11 p12 p22 p02 of 16-bit band samples */
+static void DspLPCoefs(const int *cov, int *a0re, int *a1re, int *k1)
+{
+	int v1[4], v2[1], n1, n2, nd, d, dInv, tre, zFlag = 0;
+	int p01re, p11re, p12re, p22re, p02re;
+
+	n1 = DspNormalize(cov, 4, v1);
+	n2 = DspNormalize(cov + 4, 1, v2);
+	p01re = v1[0];
+	p11re = v1[1];
+	p12re = v1[2];
+	p22re = v1[3];
+	p02re = v2[0];
+	if (n1 < n2) {
+		nd = MIN(n2 - n1, 31);
+		p01re >>= nd;
+		p12re >>= nd;
+		p11re >>= nd;
+		p22re >>= nd;
+	} else if (n1 > n2) {
+		nd = MIN(n1 - n2, 31);
+		p02re >>= nd;
+	}
+
+	d = MULSHIFT32(p12re, p12re);
+	d = MULSHIFT32(d, RELAX_COEF) << 1;
+	d = MULSHIFT32(p11re, p22re) - d;
+	*a0re = *a1re = 0;
+	if (d > 0) {
+		nd = CLZ(d) - 1;
+		d <<= nd;
+		dInv = InvRNormalized(d);
+		tre = MULSHIFT32(p01re, p12re) - MULSHIFT32(p02re, p11re);
+		tre = MULSHIFT32(tre, dInv);
+		if (nd > 28 || (FASTABS(tre) >> (28 - nd)) >= 4)
+			zFlag = 1;
+		else
+			*a1re = tre << (FBITS_LPCOEFS - 28 + nd);
+	}
+
+	if (p11re <= 0)
+		*k1 = 0;
+	else if (FASTABS(p01re) >= p11re)
+		*k1 = (p01re > 0 ? -(1 << 30) : (1 << 30));
+	else
+		*k1 = -MULSHIFT32(p01re, InvRNormalized(p11re << (CLZ(p11re) - 1))) << (CLZ(p11re) - 1 + 2);
+
+	if (p11re) {
+		nd = CLZ(p11re) - 1;
+		p11re <<= nd;
+		dInv = InvRNormalized(p11re);
+		tre = (p01re >> 3) + MULSHIFT32(p12re, *a1re);
+		tre = -MULSHIFT32(tre, dInv);
+		if (nd > 25 || (FASTABS(tre) >> (25 - nd)) >= 4)
+			zFlag = 1;
+		else
+			*a0re = tre << (FBITS_LPCOEFS - 25 + nd);
+	}
+
+	if (zFlag || MULSHIFT32(*a0re, *a0re) >= MAG_16 || MULSHIFT32(*a1re, *a1re) >= MAG_16)
+		*a0re = *a1re = 0;
+}
+
+/**************************************************************************************
+ * Function:    DspGenerateHighFreq
+ *
+ * Description: GenerateHighFreq of low power SBR when the DSP keeps XBuf: chirp factors, LPC coefficients and
+ *                degree of aliasing from the covariance sums of the DSP, and the patch table of the DSP
+ *
+ * Inputs:      cov: p01 p11 p12 p22 p02 per low band (sums >> 4 of 16-bit samples)
+ *
+ * Outputs:     ptab per high band: source band, a0 and a1 (Q14, chirp applied), copy flag
+ **************************************************************************************/
+void DspGenerateHighFreq(PSInfoSBR *psi, SBRFreq *sbrFreq, SBRChan *sbrChan, const int *cov, short *ptab)
+{
+	int band, newBW, c, t, currPatch, p, x, k, g, bw, bwsq, lb, hb, k1, k1Below, k1Below2, deg;
+	int *lpA0 = psi->dspLpA0, *lpA1 = psi->dspLpA1;
+
+	for (band = 0; band < sbrFreq->numNoiseFloorBands; band++) {
+		c = sbrChan->chirpFact[band];
+		newBW = newBWTab[sbrChan->invfMode[0][band]][sbrChan->invfMode[1][band]];
+		if (newBW < c)
+			t = MULSHIFT32(newBW, 0x60000000) + MULSHIFT32(0x20000000, c);
+		else
+			t = MULSHIFT32(newBW, 0x74000000) + MULSHIFT32(0x0c000000, c);
+		t <<= 1;
+		if (t < 0x02000000)
+			t = 0;
+		if (t > 0x7f800000)
+			t = 0x7f800000;
+		sbrChan->chirpFact[band] = t;
+		sbrChan->invfMode[0][band] = sbrChan->invfMode[1][band];
+	}
+
+	lb = 64;
+	hb = 0;
+	for (p = 0; p < sbrFreq->numPatches; p++) {
+		lb = MIN(lb, sbrFreq->patchStartSubband[p]);
+		hb = MAX(hb, sbrFreq->patchStartSubband[p] + sbrFreq->patchNumSubbands[p]);
+	}
+	for (p = 0; p < 64; p++)
+		psi->degreeAlias[p] = 0;
+	k1Below = k1Below2 = 0;
+	for (p = lb; p < hb; p++) {
+		DspLPCoefs(cov + 5 * p, &lpA0[p], &lpA1[p], &k1);
+		if (p > 1) {
+			deg = (1 << 30) - (MULSHIFT32(k1Below, k1Below) << 2);
+			if ((p & 1) == 0 ? k1 < 0 : k1 > 0) {
+				int below = ((p & 1) == 0 ? k1Below < 0 : k1Below > 0);
+				int below2 = ((p & 1) == 0 ? k1Below2 > 0 : k1Below2 < 0);
+
+				if (below) {
+					psi->degreeAlias[p] = (1 << 30);
+					if (below2)
+						psi->degreeAlias[p - 1] = deg;
+				} else if (below2) {
+					psi->degreeAlias[p] = deg;
+				}
+			}
+		}
+		k1Below2 = k1Below;
+		k1Below = k1;
+	}
+
+	k = sbrFreq->kStart;
+	g = 0;
+	bw = sbrChan->chirpFact[g];
+	bwsq = MULSHIFT32(bw, bw) << 1;
+	for (currPatch = 0; currPatch < sbrFreq->numPatches; currPatch++) {
+		for (x = 0; x < sbrFreq->patchNumSubbands[currPatch]; x++) {
+			short *e = ptab + 4 * (k - sbrFreq->kStart);
+
+			if (k >= sbrFreq->freqNoise[g+1]) {
+				g++;
+				bw = sbrChan->chirpFact[g];
+				bwsq = MULSHIFT32(bw, bw) << 1;
+			}
+			p = sbrFreq->patchStartSubband[currPatch] + x;
+			psi->degreeAlias[k] = (x == 0 ? 0 : psi->degreeAlias[p]);
+			e[0] = p;
+			if (bw) {
+				/* Q28 coefficients to Q14 */
+				int a0 = (MULSHIFT32(bw, lpA0[p]) + (1 << 13)) >> 14;
+				int a1 = (MULSHIFT32(bwsq, lpA1[p]) + (1 << 13)) >> 14;
+
+				e[1] = (short)MAX(-32767, MIN(32767, a0));
+				e[2] = (short)MAX(-32767, MIN(32767, a1));
+				e[3] = 0;
+			} else {
+				e[1] = e[2] = 0;
+				e[3] = 1;
+			}
+			k++;
+		}
+	}
+}
+#endif

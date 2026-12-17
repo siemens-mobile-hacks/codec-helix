@@ -1129,3 +1129,258 @@ void AdjustHighFreq(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq
 	else
 		sbrChan->laPrev = -1;
 }
+
+#ifdef AAC_DSP_SBR
+/* smallest shift b with |v| >> b <= 16383 */
+static int DspTermBits(long long v)
+{
+	unsigned long long m = (unsigned long long)(v < 0 ? -v : v);
+	unsigned int hi = (unsigned int)(m >> 32), lo = (unsigned int)m;
+	int bits;
+
+	if (m <= 16383)
+		return 0;
+	bits = hi ? 64 - CLZ(hi) : 32 - CLZ(lo);
+	return bits - 14;
+}
+
+/* round(v / 2^sh) limited to 16 bits */
+static short DspRoundShift(int v, int sh)
+{
+	long long r = sh > 0 ? ((long long)v + (1 << (sh - 1))) >> sh : (long long)v << -sh;
+
+	return (short)MAX(-32767, MIN(32767, r));
+}
+
+static unsigned int DspSqrt(unsigned int v)
+{
+	unsigned int r = 0, bit;
+
+	if (!v)
+		return 0;
+	bit = 1u << ((31 - CLZ(v)) & ~1);
+	while (bit) {
+		if (v >= r + bit) {
+			v -= r + bit;
+			r = (r >> 1) + bit;
+		} else {
+			r >>= 1;
+		}
+		bit >>= 2;
+	}
+	return r;
+}
+
+/* EstimateEnvelope from the DSP energies: per envelope and high band sum(x^2) >> 4 of 16-bit samples x * 2^e */
+static void DspEstimateEnvelope(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *sbrFreq, int env,
+	const unsigned int *ener, const signed char *e)
+{
+	int nhb = sbrFreq->numQMFBands, kStart = sbrFreq->kStart;
+	int iStart = sbrGrid->envTimeBorder[env] + HF_ADJ, iEnd = sbrGrid->envTimeBorder[env + 1] + HF_ADJ;
+	int n, p, m, expMax = 0;
+	unsigned char *freqBandTab;
+
+	if (sbrHdr->interpFreq) {
+		n = nhb;
+		freqBandTab = 0;
+	} else if (sbrGrid->freqRes[env]) {
+		n = sbrFreq->nHigh;
+		freqBandTab = sbrFreq->freqHigh;
+	} else {
+		n = sbrFreq->nLow;
+		freqBandTab = sbrFreq->freqLow;
+	}
+	for (p = 0; p < n; p++) {
+		int mStart = freqBandTab ? freqBandTab[p] : p, mEnd = freqBandTab ? freqBandTab[p + 1] : p + 1;
+		int nScale = 0, t, invFact;
+		U64 eCurr;
+
+		eCurr.w64 = 0;
+		for (m = mStart; m < mEnd; m++) {
+			int sh = 4 + 2 * e[kStart + m] - 2 * FBITS_OUT_QMFA;
+			unsigned long long v = ener[nhb * env + m];
+
+			eCurr.w64 += sh >= 0 ? (v << sh) : (v >> -sh);
+		}
+		if (eCurr.r.hi32) {
+			nScale = (32 - CLZ(eCurr.r.hi32)) + 1;
+			t = (int)(eCurr.r.lo32 >> nScale);
+			t |= eCurr.r.hi32 << (32 - nScale);
+		} else if (eCurr.r.lo32 >> 31) {
+			nScale = 1;
+			t = (int)(eCurr.r.lo32 >> nScale);
+		} else {
+			t = (int)eCurr.r.lo32;
+		}
+		invFact = invBandTab[(iEnd - iStart) - 1];
+		if (freqBandTab)
+			invFact = MULSHIFT32(invBandTab[(mEnd - mStart) - 1], invFact) << 1;
+		t = MULSHIFT32(t, invFact);
+		for (m = mStart; m < mEnd; m++) {
+			psi->eCurr[m] = t;
+			psi->eCurrExp[m] = nScale + 2;	/* +1 invFact = Q31, +1 real samples */
+		}
+		if (nScale + 2 > expMax)
+			expMax = nScale + 2;
+	}
+	psi->eCurrExpMax = expMax;
+}
+
+/* gain v as mantissa (15 bits) and the shift of the DSP product: out = round(x * mant * 2^(shift - 16)) */
+static void DspGainShift(int v, int extra, short *mant, short *shift)
+{
+	int x;
+
+	if (v <= 0) {
+		*mant = 0;
+		*shift = 0;
+		return;
+	}
+	/* mantissa in 16384 .. 32767 */
+	x = 17 - CLZ(v);
+	*mant = (short)(x >= 0 ? v >> x : v << -x);
+	x += extra;
+	if (x < -32) {
+		*mant = 0;
+		x = 0;
+	}
+	*shift = (short)MIN(x, 16);
+}
+
+/**************************************************************************************
+ * Function:    DspAdjustHighFreq
+ *
+ * Description: AdjustHighFreq of low power SBR when the DSP keeps XBuf: envelope energies from the DSP, gains
+ *                (CalcGain) per envelope, and the tables of the DSP gain job
+ *
+ * Inputs:      ener, e: energies and band exponents after the DSP patch job
+ *
+ * Outputs:     gq per envelope and high band {gain mantissa, shift, noise mantissa, shift}
+ *              sines per envelope {count, (band offset + 1, value for even sinIndex, value for odd sinIndex) x count}
+ *              eo: output exponents of the high bands
+ *              noise table index (16-bit table of 512 entries) and sinIndex of the first slot
+ **************************************************************************************/
+void DspAdjustHighFreq(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *sbrFreq, SBRChan *sbrChan, int ch,
+	const unsigned int *ener, const signed char *e, short *gq, short *sines, signed char *eo, int *noise0, int *sin0)
+{
+	int i, env, m, rows, noiseTabIndex, nhb = sbrFreq->numQMFBands, kStart = sbrFreq->kStart;
+	unsigned char frameClass = sbrGrid->frameClass, pointer = sbrGrid->pointer;
+	int need[MAX_QMF_BANDS];
+
+	if ((frameClass == SBR_GRID_FIXVAR || frameClass == SBR_GRID_VARVAR) && pointer > 0)
+		psi->la = sbrGrid->numEnv + 1 - pointer;
+	else if (frameClass == SBR_GRID_VARFIX && pointer > 1)
+		psi->la = pointer - 1;
+	else
+		psi->la = -1;
+
+	noiseTabIndex = (sbrChan->reset ? 2 : sbrChan->noiseTabIndex);
+	*noise0 = (noiseTabIndex >> 1) & 511;
+	*sin0 = sbrChan->sinIndex;
+
+	for (m = 0; m < nhb; m++)
+		need[m] = -64;
+	for (env = 0; env < sbrGrid->numEnv; env++) {
+		int *gEnv = psi->dspGain[env], *qEnv = psi->dspNoise[env], *addE = psi->dspSineE[env], *addO = psi->dspSineO[env];
+		int noNoise, invert = kStart & 1, toneCount = 0, sinePrev = 0, sine, sineNext, sinesLP = 0;
+
+		DspEstimateEnvelope(psi, sbrHdr, sbrGrid, sbrFreq, env, ener, e);
+		CalcGain(psi, sbrHdr, sbrGrid, sbrFreq, sbrChan, ch, env);
+		noNoise = (env == psi->la || env == sbrChan->laPrev);
+		for (m = 0; m < nhb; m++)
+			sinesLP |= psi->smBoost[m];
+		for (m = 0; m < nhb + 2; m++)
+			addE[m] = addO[m] = 0;
+
+		/* ApplyGainSlotLP with the sinusoids folded into additive values of the band offsets -1 .. nhb */
+		sine = psi->smBoost[0];
+		for (m = 0; m < nhb; m++) {
+			gEnv[m] = psi->gLimBoost[m];
+			qEnv[m] = (noNoise || (sinesLP && psi->smBoost[m])) ? 0 : psi->qmLimBoost[m];
+			if (!sinesLP)
+				continue;
+			sineNext = (m + 1 < nhb ? psi->smBoost[m + 1] : 0);
+			if (sine != 0)
+				toneCount++;
+			addE[m + 1] += sine;
+			{
+				int s = invert ? -1 : 1;
+
+				if (m == 0) {
+					addO[0] -= s * MULSHIFT32(sine, SINE_LEAK_LP);
+					addO[1] += s * MULSHIFT32(sineNext, SINE_LEAK_LP);
+				} else if (m < nhb - 1) {
+					if (toneCount <= MAX_TONES_LP)
+						addO[m + 1] -= s * MULSHIFT32(sinePrev - sineNext, SINE_LEAK_LP);
+				} else if (toneCount <= MAX_TONES_LP) {
+					addO[m + 1] -= s * MULSHIFT32(sinePrev, SINE_LEAK_LP);
+					if (m + kStart < 62)
+						addO[m + 2] += s * MULSHIFT32(sine, SINE_LEAK_LP);
+				}
+			}
+			invert ^= 1;
+			sinePrev = sine;
+			sine = sineNext;
+		}
+
+		/* output exponent per high band: gain term (peak bounded by the energy), noise term and sines in 14 bits */
+		for (m = 0; m < nhb; m++) {
+			long long peak = 4 * (long long)DspSqrt(ener[nhb * env + m]) + 4;
+			long long g = ((peak << e[kStart + m]) * gEnv[m]) >> FBITS_GLIM_BOOST;
+			long long q = ((long long)32768 * qEnv[m]) >> (16 + FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
+			long long s = MAX(FASTABS(addE[m + 1]), FASTABS(addO[m + 1]));
+			int b = DspTermBits(g + q + s);
+
+			if (b > need[m])
+				need[m] = b;
+		}
+	}
+
+	/* the rows before the first envelope keep their exponent when they are synthesized */
+	for (m = 0; m < nhb; m++) {
+		int k = kStart + m, b = MAX(need[m], e[k] - 8);
+
+		if (sbrGrid->envTimeBorder[0] > 0)
+			b = MAX(b, e[k]);
+		eo[k] = (signed char)b;
+	}
+
+	for (env = 0; env < sbrGrid->numEnv; env++) {
+		short *g = gq + 4 * nhb * env, *sn = sines + env * (1 + 3 * AACDSP_SBR_MAX_SINES);
+		int *addE = psi->dspSineE[env], *addO = psi->dspSineO[env];
+
+		for (m = 0; m < nhb; m++) {
+			int k = kStart + m;
+
+			/* out16 = x16 g 2^(e - eo - FB), noise16 = nt16 q 2^-(16 + FQ - 1 - FO + eo) */
+			DspGainShift(psi->dspGain[env][m], 16 + e[k] - eo[k] - FBITS_GLIM_BOOST, &g[4 * m], &g[4 * m + 1]);
+			DspGainShift(psi->dspNoise[env][m], -(FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA) - eo[k], &g[4 * m + 2], &g[4 * m + 3]);
+		}
+		sn[0] = 0;
+		for (m = 0; m < nhb + 2 && sn[0] < AACDSP_SBR_MAX_SINES; m++) {
+			int k = kStart + m - 1, ek = (m >= 1 && m <= nhb) ? eo[k] : e[k], n;
+
+			if (!addE[m] && !addO[m])
+				continue;
+			n = sn[0]++;
+			sn[1 + 3 * n] = (short)m;
+			sn[2 + 3 * n] = DspRoundShift(addE[m], ek);
+			sn[3 + 3 * n] = DspRoundShift(addO[m], ek);
+		}
+	}
+
+	rows = sbrGrid->envTimeBorder[sbrGrid->numEnv] - sbrGrid->envTimeBorder[0];
+	sbrChan->noiseTabIndex = (noiseTabIndex + 2 * nhb * rows) & 1023;
+	sbrChan->sinIndex = (sbrChan->sinIndex + rows) & 3;
+
+	for (i = 0; i < sbrFreq->freqLimiter[0] + sbrFreq->kStart; i++)
+		sbrChan->addHarmonic[0][i] = 0;
+	for (i = sbrFreq->freqLimiter[sbrFreq->nLimiter] + sbrFreq->kStart; i < 64; i++)
+		sbrChan->addHarmonic[0][i] = 0;
+	sbrChan->addHarmonicFlag[0] = sbrChan->addHarmonicFlag[1];
+	if (psi->la == sbrGrid->numEnv)
+		sbrChan->laPrev = 0;
+	else
+		sbrChan->laPrev = -1;
+}
+#endif
