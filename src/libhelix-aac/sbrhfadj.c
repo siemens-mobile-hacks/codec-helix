@@ -43,6 +43,7 @@
  * sbrhfadj.c - high frequency adjustment for SBR
  **************************************************************************************/
 
+#include <string.h>
 #include "sbr.h"
 #include "assembly.h"
 
@@ -813,37 +814,40 @@ static const int hSmoothCoef[MAX_NUM_SMOOTH_COEFS] PROGMEM = {
 	0x2aaaaaab, 0x2697a512, 0x1becfa68, 0x0ebdb043, 0x04130598, 
 };
 
-/* 4.6.18.7.6, one time slot: XBuf = gain * XBuf + noise or sinusoid for the bands from kStart; returns the guard bit
- * mask of the new samples */
-static int ApplyGainSlot(PSInfoSBR *psi, int *XBuf, int numQMFBands, int kStart, int sinIndex, int *noiseTabIndexPtr)
+/* 4.6.18.7.6, one time slot: XBuf = gain * XBuf + noise or sinusoid for count bands from band on; returns the guard bit
+ * mask of the new samples. noise has a complex number per band, qFilt is its level. */
+int ApplyGainBands(int *XBuf, const int *gFilt, const int *qFilt, const int *sm, int count, const int *noise,
+	int sinIndex, int band);
+
+#ifdef HELIX_AAC_ARM_ASM
+_Static_assert(FBITS_GLIM_BOOST == 24 && FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA == 8,
+	"sbrhfadj_arm.S assumes these values");
+#else
+int ApplyGainBands(int *XBuf, const int *gFilt, const int *qFilt, const int *sm, int count, const int *noise,
+	int sinIndex, int band)
 {
 	/* sinIndex:  [0] xre += sm   [1] xim += sm*s   [2] xre -= sm   [3] xim -= sm*s; s flips with the band parity */
 	int flip = -((sinIndex >> 1) & 1);
 	int keepRe = (sinIndex & 1) - 1, keepIm = ~keepRe;
-	int noiseTabIndex = *noiseTabIndexPtr;
 	int m, gbMask = 0;
 
-	for (m = 0; m < numQMFBands; m++) {
+	for (m = 0; m < count; m++, noise += 2) {
 		int smre, smim, xre, xim;
 
-		if (psi->smBoost[m] != 0) {
+		if (sm[m] != 0) {
 			/* add scaled signal and sinusoid, don't add noise (qFilt = 0) */
-			int flipIm = flip ^ -((m + kStart) & 1);
+			int flipIm = flip ^ -((m + band) & 1);
 
-			smre = ((psi->smBoost[m] ^ flip) - flip) & keepRe;
-			smim = ((psi->smBoost[m] ^ flipIm) - flipIm) & keepIm;
-			noiseTabIndex += 2;		/* noise filtered by 0, but still need to bump index */
+			smre = ((sm[m] ^ flip) - flip) & keepRe;
+			smim = ((sm[m] ^ flipIm) - flipIm) & keepIm;
 		} else {
 			/* add scaled signal and scaled noise */
-			int qFilt = psi->qFiltLast[m];
-			smre = MULSHIFT32(noiseTab[noiseTabIndex], qFilt) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
-			smim = MULSHIFT32(noiseTab[noiseTabIndex + 1], qFilt) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
-			noiseTabIndex += 2;
+			smre = MULSHIFT32(noise[0], qFilt[m]) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
+			smim = MULSHIFT32(noise[1], qFilt[m]) >> (FBITS_QLIM_BOOST - 1 - FBITS_OUT_QMFA);
 		}
-		noiseTabIndex &= 1023;	/* 512 complex numbers */
 
-		xre = MULSHIFT32(psi->gFiltLast[m], XBuf[0]);
-		xim = MULSHIFT32(psi->gFiltLast[m], XBuf[1]);
+		xre = MULSHIFT32(gFilt[m], XBuf[0]);
+		xim = MULSHIFT32(gFilt[m], XBuf[1]);
 		CLIP_2N_SHIFT30(xre, 32 - FBITS_GLIM_BOOST);
 		CLIP_2N_SHIFT30(xim, 32 - FBITS_GLIM_BOOST);
 
@@ -851,6 +855,22 @@ static int ApplyGainSlot(PSInfoSBR *psi, int *XBuf, int numQMFBands, int kStart,
 		xim += smim;	*XBuf++ = xim;
 
 		gbMask |= FASTABS(xre) | FASTABS(xim);
+	}
+	return gbMask;
+}
+#endif
+
+static int ApplyGainSlot(PSInfoSBR *psi, int *XBuf, int numQMFBands, int kStart, int sinIndex, int *noiseTabIndexPtr)
+{
+	int noiseTabIndex = *noiseTabIndexPtr;
+	int m, count, gbMask = 0;
+
+	for (m = 0; m < numQMFBands; m += count) {
+		/* up to the end of the 512 complex numbers */
+		count = MIN(numQMFBands - m, (1024 - noiseTabIndex) >> 1);
+		gbMask |= ApplyGainBands(XBuf + 2*m, psi->gFiltLast + m, psi->qFiltLast + m, psi->smBoost + m, count,
+			noiseTab + noiseTabIndex, sinIndex, kStart + m);
+		noiseTabIndex = (noiseTabIndex + 2*count) & 1023;
 	}
 	*noiseTabIndexPtr = noiseTabIndex;
 	return gbMask;
@@ -963,10 +983,8 @@ static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *
 
 	if (hfReset) {
 		for (i = 0; i < hSL; i++) {
-			for (m = 0; m < sbrFreq->numQMFBands; m++) {
-				sbrChan->gTemp[gainNoiseIndex][m] = psi->gLimBoost[m];
-				sbrChan->qTemp[gainNoiseIndex][m] = psi->qmLimBoost[m];
-			}
+			memcpy(sbrChan->gTemp[gainNoiseIndex], psi->gLimBoost, sbrFreq->numQMFBands * sizeof(int));
+			memcpy(sbrChan->qTemp[gainNoiseIndex], psi->qmLimBoost, sbrFreq->numQMFBands * sizeof(int));
 			gainNoiseIndex++;
 			if (gainNoiseIndex == MAX_NUM_SMOOTH_COEFS)
 				gainNoiseIndex = 0;
@@ -982,10 +1000,8 @@ static void MapHF(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRFreq *
 		 *   so don't keep storing the same value over and over
 		 */
 		if (i - iStart < MAX_NUM_SMOOTH_COEFS) {
-			for (m = 0; m < sbrFreq->numQMFBands; m++) {
-				sbrChan->gTemp[gainNoiseIndex][m] = psi->gLimBoost[m];
-				sbrChan->qTemp[gainNoiseIndex][m] = psi->qmLimBoost[m];
-			}
+			memcpy(sbrChan->gTemp[gainNoiseIndex], psi->gLimBoost, sbrFreq->numQMFBands * sizeof(int));
+			memcpy(sbrChan->qTemp[gainNoiseIndex], psi->qmLimBoost, sbrFreq->numQMFBands * sizeof(int));
 		}
 
 		/* see 4.6.18.7.6: gain and noise level of this slot */

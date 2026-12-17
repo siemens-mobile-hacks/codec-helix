@@ -33,6 +33,10 @@
 #define AnalyzePSSlot			STATNAME(AnalyzePSSlot)
 #define InitPS					STATNAME(InitPS)
 #define PSDecorrelateBands		STATNAME(PSDecorrelateBands)
+#define PSCollectMagnitudes		STATNAME(PSCollectMagnitudes)
+#define PSSumPower				STATNAME(PSSumPower)
+#define PSHybridAnalysis8		STATNAME(PSHybridAnalysis8)
+#define PSTransientGains		STATNAME(PSTransientGains)
 #define ResetPSProcessing		STATNAME(ResetPSProcessing)
 #define psMixHA					STATNAME(psMixHA)
 #define psMixHB					STATNAME(psMixHB)
@@ -53,6 +57,13 @@ typedef struct _PSHuffCode {
 	unsigned char len;
 	signed char value;
 } PSHuffCode;
+
+/* transient detector, energies of the full-precision power */
+typedef struct _PSTransients {
+	Word64 peakDecayNrg[PS_PAR_BANDS];
+	Word64 powerSmooth[PS_PAR_BANDS];
+	Word64 peakDecayDiffSmooth[PS_PAR_BANDS];
+} PSTransients;
 
 typedef struct _PSInfoPS {
 	/* bitstream state */
@@ -75,9 +86,7 @@ typedef struct _PSInfoPS {
 
 	/* processing state */
 	int hPrev[PS_PAR_BANDS][4];							/* mixing matrix at the end of the previous frame, Q30 */
-	Word64 peakDecayNrg[PS_PAR_BANDS];					/* transient detector, energies of the full-precision power */
-	Word64 powerSmooth[PS_PAR_BANDS];
-	Word64 peakDecayDiffSmooth[PS_PAR_BANDS];
+	PSTransients transients;
 	int histPos;
 	int kTopPrev;
 	int hybridIn[3][PS_HYBRID_LOOKAHEAD + PS_SLOTS + PS_HYBRID_LOOKAHEAD][2];

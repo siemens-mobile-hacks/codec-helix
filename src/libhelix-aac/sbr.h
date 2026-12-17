@@ -111,6 +111,7 @@
 #define FFT32C							STATNAME(FFT32C)
 #define CalcFreqTables					STATNAME(CalcFreqTables)
 #define AdjustHighFreq					STATNAME(AdjustHighFreq)
+#define ApplyGainBands					STATNAME(ApplyGainBands)
 #define GenerateHighFreq				STATNAME(GenerateHighFreq)
 #define DspGenerateHighFreq				STATNAME(DspGenerateHighFreq)
 #define DspAdjustHighFreq				STATNAME(DspAdjustHighFreq)
