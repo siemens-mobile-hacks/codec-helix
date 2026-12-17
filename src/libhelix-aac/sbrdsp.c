@@ -39,6 +39,7 @@
  *            (aacdsp.h)
  **************************************************************************************/
 
+#include <string.h>
 #include "sbr.h"
 #include "ps.h"
 
@@ -141,7 +142,7 @@ static void DspStepLP(AACDecInfo *aacDecInfo, PSInfoSBR *psi)
 int DspQueueSBR(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, int chBase, int upsampleOnly, short *outptr,
 	int outStride, int mixOut)
 {
-	int ch, i;
+	int ch;
 
 	if (aacDecInfo->rawSampleBytes != 4 || !aacDecInfo->rawSampleBuf[0] || !aacDecInfo->rawSampleBuf[1])
 		return 0;
@@ -151,8 +152,7 @@ int DspQueueSBR(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, int ch
 			aacDecInfo->rawSampleFBits, sbrFreq->kStart, 0))
 		return 0;
 	for (ch = 0; ch < 2; ch++)
-		for (i = 0; i < 1024; i++)
-			psi->dspIn[ch][i] = ((int *)aacDecInfo->rawSampleBuf[ch])[i];
+		memcpy(psi->dspIn[ch], aacDecInfo->rawSampleBuf[ch], sizeof(psi->dspIn[ch]));
 	psi->dspFBits = aacDecInfo->rawSampleFBits;
 	psi->dspChBase = chBase;
 	psi->dspCh = 0;
