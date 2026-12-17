@@ -29,6 +29,8 @@
 #define ApplyPSBegin			STATNAME(ApplyPSBegin)
 #define ApplyPSSlot				STATNAME(ApplyPSSlot)
 #define ApplyPSEnd				STATNAME(ApplyPSEnd)
+#define FindPSPeak				STATNAME(FindPSPeak)
+#define AnalyzePSSlot			STATNAME(AnalyzePSSlot)
 #define InitPS					STATNAME(InitPS)
 #define PSDecorrelateBands		STATNAME(PSDecorrelateBands)
 #define ResetPSProcessing		STATNAME(ResetPSProcessing)
@@ -103,6 +105,10 @@ int ParsePSData(BitStreamInfo *bsi, PSInfoPS *ps, int bitsLeft);
 void ApplyPSBegin(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int qmfBands);
 void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n);
 void ApplyPSEnd(PSInfoPS *ps);
+#ifdef HELIX_AAC_DSP
+unsigned int FindPSPeak(const PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int qmfBands);
+void AnalyzePSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n, int (*s)[2], int *gain);
+#endif
 
 extern const int psMixHA[46][8][4];
 extern const int psMixHB[46][8][4];

@@ -62,7 +62,7 @@
 #  define AAC_ENABLE_PS
 #endif
 #if defined(HELIX_AAC_DSP) && defined(AAC_ENABLE_SBR) && defined(HELIX_AAC_SBR_LP)
-#  define AAC_DSP_SBR			/* SBR of channel pairs offloaded through AACDspOps */
+#  define AAC_DSP_SBR			/* SBR offloaded through AACDspOps */
 #endif
 
 #if !defined(ARDUINO) 

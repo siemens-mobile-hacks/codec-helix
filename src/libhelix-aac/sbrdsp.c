@@ -35,12 +35,16 @@
  * ***** END LICENSE BLOCK ***** */
 
 /**************************************************************************************
- * sbrdsp.c - low power SBR of channel pairs offloaded through AACDspOps (aacdsp.h)
+ * sbrdsp.c - low power SBR of channel pairs and the synthesis QMF of mono elements offloaded through AACDspOps
+ *            (aacdsp.h)
  **************************************************************************************/
 
 #include "sbr.h"
+#include "ps.h"
 
 #ifdef AAC_DSP_SBR
+#define STAGE_SYNTHESIS		5	/* of a mono element, behind the stages of DspStepLP */
+
 /* exponent of the synthesis input: the largest band exponent of the bands it uses */
 static int DspSynthExponent(PSInfoSBR *psi)
 {
@@ -162,12 +166,104 @@ int DspQueueSBR(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, int ch
 	return 1;
 }
 
+/**************************************************************************************
+ * Function:    DspQueueSynthesis
+ *
+ * Description: queues the synthesis QMF of a mono element, with parametric stereo if ps is set; the slots go to the
+ *                offload processor when it is ready for them (DspStepSynthesis)
+ *
+ * Notes:       copyRight: stereo output without stereo parameters, the right channel is a copy
+ *              XBuf and the PS state of the frame stay untouched until the frame is done
+ *
+ * Return:      0 if the offload processor does not take the frame, 1 if it does
+ **************************************************************************************/
+int DspQueueSynthesis(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, SBRGrid *sbrGrid, int upsampleOnly,
+	int ps, int copyRight, short *outptr, int outStride)
+{
+	int border = upsampleOnly ? 0 : sbrGrid->envTimeBorder[0];
+	int nb0 = sbrFreq->kStartPrev + sbrFreq->numQMFBandsPrev;
+	int nb1 = upsampleOnly ? 32 : sbrFreq->kStart + sbrFreq->numQMFBands;
+	unsigned int peak = 0;
+
+	if (!aacDecInfo->dspOps || !aacDecInfo->dspOps->qmfStart)
+		return 0;
+#ifdef AAC_ENABLE_PS
+	if (ps)
+		peak = FindPSPeak((const PSInfoPS *)aacDecInfo->psInfoPS, psi->XBuf, border > 0 ? MAX(nb0, nb1) : nb1);
+#endif
+	if (!aacDecInfo->dspOps->qmfStart(aacDecInfo->dspContext, ps ? 2 : 1, peak))
+		return 0;
+	psi->dspSlot = 0;
+	psi->dspBorder = border;
+	psi->dspNb0 = nb0;
+	psi->dspNb1 = nb1;
+	psi->dspPS = ps;
+	psi->dspCopyRight = copyRight;
+	psi->dspOut = outptr;
+	psi->dspStride = outStride;
+	psi->dspFrame = aacDecInfo->frameCount;
+	psi->dspStage = STAGE_SYNTHESIS;
+	PollSBRDsp(aacDecInfo);
+	return 1;
+}
+
+/* hands over the next time slot of the queued mono element, or ends the frame after the last one */
+static void DspStepSynthesis(AACDecInfo *aacDecInfo, PSInfoSBR *psi)
+{
+	const AACDspOps *ops = aacDecInfo->dspOps;
+	int l = psi->dspSlot++;
+	AACDspSlot slot = { 0 };
+#ifdef AAC_ENABLE_PS
+	PSInfoPS *ps = (PSInfoPS *)aacDecInfo->psInfoPS;
+	int hybrid[10][2], gain[PS_PAR_BANDS];
+#endif
+
+	if (l == 32) {
+		ops->qmfFinish(aacDecInfo->dspContext);
+#ifdef AAC_ENABLE_PS
+		if (psi->dspPS)
+			ApplyPSEnd(ps);
+#endif
+		for (l = 0; l < 64 * 32 && psi->dspCopyRight; l++)
+			psi->dspOut[2*l + 1] = psi->dspOut[2*l];
+		psi->dspStage = 0;
+		return;
+	}
+
+	slot.bands = psi->XBuf[l + HF_ADJ][0];
+	slot.nBands = l < psi->dspBorder ? psi->dspNb0 : psi->dspNb1;
+#ifdef AAC_ENABLE_PS
+	if (psi->dspPS) {
+		AnalyzePSSlot(ps, psi->XBuf, l, hybrid, gain);
+		slot.hybrid = (const int (*)[2])hybrid;
+		slot.mixLeft = ps->h02;
+		slot.mixRight = ps->h13;
+		slot.gain = gain;
+	}
+#endif
+	ops->qmfSynthesis(aacDecInfo->dspContext, &slot, psi->dspOut + 64 * psi->dspStride * l, psi->dspStride);
+}
+
+void ResetDspDelay(AACDecInfo *aacDecInfo, int ch)
+{
+	if (aacDecInfo->dspOps && aacDecInfo->dspOps->qmfStart)
+		aacDecInfo->dspOps->qmfReset(aacDecInfo->dspContext, ch);
+}
+
+static void DspStep(AACDecInfo *aacDecInfo, PSInfoSBR *psi)
+{
+	if (psi->dspStage == STAGE_SYNTHESIS)
+		DspStepSynthesis(aacDecInfo, psi);
+	else
+		DspStepLP(aacDecInfo, psi);
+}
+
 void PollSBRDsp(AACDecInfo *aacDecInfo)
 {
 	PSInfoSBR *psi = (PSInfoSBR *)aacDecInfo->psInfoSBR;
 
 	while (psi && psi->dspStage && aacDecInfo->dspOps->sbrIdle(aacDecInfo->dspContext))
-		DspStepLP(aacDecInfo, psi);
+		DspStep(aacDecInfo, psi);
 }
 
 void DrainSBRDsp(AACDecInfo *aacDecInfo)
@@ -176,7 +272,7 @@ void DrainSBRDsp(AACDecInfo *aacDecInfo)
 
 	while (psi && psi->dspStage) {
 		aacDecInfo->dspOps->sbrWait(aacDecInfo->dspContext);
-		DspStepLP(aacDecInfo, psi);
+		DspStep(aacDecInfo, psi);
 	}
 }
 

@@ -489,6 +489,9 @@ int DecodeNoiselessData(AACDecInfo *aacDecInfo, unsigned char **buf, int *bitOff
 
 	if (DecodeICS(psi, &bsi, ch) < 0)
 		return ERR_AAC_INVALID_FRAME;
+#ifdef AAC_DSP_SBR
+	PollSBRDsp(aacDecInfo);
+#endif
 
 	if (icsInfo->winSequence == 2)
 		DecodeSpectrumShort(psi, &bsi, ch);

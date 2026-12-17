@@ -110,7 +110,7 @@ These are compile-time definitions for the C decoders (CMake: the options in bra
 | `HELIX_MP3_ARM_ASM` | `HELIX_MP3_ARM_ASM` | MP3 polyphase filter in ARM assembly instead of `polyphase.c`, and the 32-point DCT of the synthesis filter bank and the common long block IMDCT in ARM assembly; the same output. |
 | `HELIX_MP3_16BIT_COEFS` | `HELIX_MP3_16BIT_COEFS` | MP3 polyphase filter with 16-bit coefficients and 32-bit sums (`smlaw*` in the assembly). Changes the output: on a 128 kbit/s stream the error against the ffmpeg floating point decoder grows from 0.24 to 0.44 LSB RMS and from 1 to 2 LSB at most. |
 | `HELIX_MP3_DSP` | `HELIX_MP3_DSP` | `MP3SetDsp()`: dequantization and synthesis of MP3 granules on another processor, see [Offload to a DSP](#offload-to-a-dsp). |
-| `HELIX_AAC_DSP` | `HELIX_AAC_DSP` | `AACSetDsp()`: AAC dequantization, inverse transform and low power SBR on another processor, see [Offload to a DSP](#offload-to-a-dsp). |
+| `HELIX_AAC_DSP` | `HELIX_AAC_DSP` | `AACSetDsp()`: AAC dequantization, inverse transform, low power SBR and parametric stereo on another processor, see [Offload to a DSP](#offload-to-a-dsp). |
 
 `ARM` selects the ARM gcc code of `assembly.h` in both decoders (ARMv5TE: `clz`, `smull`, `smlal`).
 
@@ -136,7 +136,7 @@ The caller passes a table of operations and a context pointer; without a table, 
 | Header | Set with | Steps |
 |---|---|---|
 | `libhelix-mp3/mp3dsp.h` | `MP3SetDsp(decoder, &ops, context)` | quantized values of a granule (`dequantize`), dequantized coefficients of a channel (`synthesize`) |
-| `libhelix-aac/aacdsp.h` | `AACSetDsp(decoder, &ops, context)` | quantized long-block elements (`dequantize`), IMDCT, window and overlap of a channel (`transform`), low power SBR of channel pairs as a chain of jobs (`sbr*`) |
+| `libhelix-aac/aacdsp.h` | `AACSetDsp(decoder, &ops, context)` | quantized long-block elements (`dequantize`), IMDCT, window and overlap of a channel (`transform`), low power SBR of channel pairs as a chain of jobs (`sbr*`), synthesis filter bank of mono elements with the decorrelator and mixing of parametric stereo (`qmf*`) |
 
 A step taken by the caller leaves its PCM to the caller: `MP3Decode()` writes no PCM for a granule that went to `synthesize`, and `AACDecode()` none for a channel that went to `transform`.
 The SBR jobs of a frame run while the decoder works on the next frame; `AACDspStep()` starts the next job when the caller's processor is idle, and `AACDspFinish()` completes the frame.

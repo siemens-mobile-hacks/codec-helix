@@ -553,6 +553,77 @@ static void StartEnvelope(PSInfoPS *ps, int e)
 	}
 }
 
+/* mixing matrices h02, h13 of slot n */
+static PS_ALWAYS_INLINE void StepMix(PSInfoPS *ps, int n)
+{
+	unsigned int *h02 = ps->h02, *h13 = ps->h13;
+	int i;
+
+	while (n > ps->borderPos[ps->env + 1])
+		StartEnvelope(ps, ++ps->env);
+	for (i = 0; i < ps->nMoving; i++) {
+		int *h = ps->h[ps->movingBands[i]];
+		const int *step = ps->hStep[ps->movingBands[i]];
+		h[0] += step[0];
+		h[1] += step[1];
+		h[2] += step[2];
+		h[3] += step[3];
+		PackMix(h, &h02[ps->movingBands[i]], &h13[ps->movingBands[i]]);
+	}
+}
+
+#ifdef HELIX_AAC_DSP
+/* kToI20: end of the hybrid subbands of the parameter bands 8..19 */
+static const unsigned char qmfParEnd[PS_PAR_BANDS - 8] = { 11, 12, 13, 14, 15, 16, 18, 21, 25, 30, 42, 71 };
+
+/* bits of all magnitudes in the slots of the frame, qmfBands bands each, after ApplyPSBegin */
+unsigned int FindPSPeak(const PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int qmfBands)
+{
+	unsigned int peak = 0;
+	int n, k;
+
+	for (n = 0; n < PS_SLOTS; n++) {
+		const int *x = XBuf[PS_HF_ADJ + n][0];
+		for (k = 0; k < 2*qmfBands; k++)
+			peak |= x[k] ^ (x[k] >> 31);
+	}
+	/* the hybrid filters reach 6 slots back and ahead */
+	for (n = 0; n < PS_HYBRID_LOOKAHEAD + PS_SLOTS + PS_HYBRID_LOOKAHEAD; n++) {
+		for (k = 0; k < 3; k++)
+			peak |= (ps->hybridIn[k][n][0] ^ (ps->hybridIn[k][n][0] >> 31)) |
+				(ps->hybridIn[k][n][1] ^ (ps->hybridIn[k][n][1] >> 31));
+	}
+	return peak;
+}
+
+/* the part of ApplyPSSlot before the decorrelator: hybrid subbands s, transient gain and mixing matrices of slot n */
+void AnalyzePSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n, int (*s)[2], int *gain)
+{
+	const int *x = XBuf[PS_HF_ADJ + n][3];
+	Word64 power[PS_PAR_BANDS];
+	int k = 10, b;
+
+	StepMix(ps, n);
+	HybridAnalysis8((const int (*)[2])ps->hybridIn[0][n], s);
+	HybridAnalysis2((const int (*)[2])ps->hybridIn[1][n], s + 6, 1);
+	HybridAnalysis2((const int (*)[2])ps->hybridIn[2][n], s + 8, 0);
+
+	/* parameter bands 0 and 1 have two hybrid subbands each, 2..7 one; from 8 on they are runs of QMF bands */
+	power[0] = AddPower(AddPower(0, s[1]), s[2]);
+	power[1] = AddPower(AddPower(0, s[0]), s[3]);
+	for (b = 2; b < 8; b++)
+		power[b] = AddPower(0, s[b + 2]);
+	for (     ; b < PS_PAR_BANDS; b++) {
+		int end = qmfParEnd[b - 8] < ps->kTop ? qmfParEnd[b - 8] : ps->kTop;
+		Word64 sum = 0;
+		for (     ; k < end; k++, x += 2)
+			sum = AddPower(sum, x);
+		power[b] = sum;
+	}
+	TransientGains(ps, power, gain);
+}
+#endif
+
 void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n)
 {
 	int s[10][2], gain[PS_PAR_BANDS];
@@ -567,17 +638,7 @@ void ApplyPSSlot(PSInfoPS *ps, int (*XBuf)[XBUF_BANDS][2], int n)
 	unsigned int *h02 = ps->h02, *h13 = ps->h13;
 	int k, i, q;
 
-	while (n > ps->borderPos[ps->env + 1])
-		StartEnvelope(ps, ++ps->env);
-	for (i = 0; i < ps->nMoving; i++) {
-		int *h = ps->h[ps->movingBands[i]];
-		const int *step = ps->hStep[ps->movingBands[i]];
-		h[0] += step[0];
-		h[1] += step[1];
-		h[2] += step[2];
-		h[3] += step[3];
-		PackMix(h, &h02[ps->movingBands[i]], &h13[ps->movingBands[i]]);
-	}
+	StepMix(ps, n);
 
 	/* hybrid subband signals of this slot; bands from 10 up are read in place from the QMF row */
 	HybridAnalysis8((const int (*)[2])ps->hybridIn[0][n], s);

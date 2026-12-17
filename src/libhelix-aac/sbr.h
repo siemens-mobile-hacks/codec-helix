@@ -369,7 +369,7 @@ typedef struct _PSInfoSBR {
 	short                 dspSines[MAX_NUM_ENV * (1 + 3 * AACDSP_SBR_MAX_SINES)];
 	signed char           dspE[64];
 	signed char           dspEo[64];
-	/* the queued channel pair (DspQueueSBR): stage of the current channel, 0 = nothing queued */
+	/* the queued channel pair (DspQueueSBR) or mono element (DspQueueSynthesis): stage, 0 = nothing queued */
 	int                   dspStage;
 	int                   dspFrame;
 	int                   dspCh;
@@ -382,6 +382,11 @@ typedef struct _PSInfoSBR {
 	int                   dspNb0Pair;
 	int                   dspNb1;
 	short                *dspOut;
+	/* synthesis QMF of a mono element */
+	int                   dspSlot;
+	int                   dspBorder;
+	int                   dspPS;
+	int                   dspCopyRight;
 	int                   dspIn[2][1024];
 #endif
 #endif
@@ -418,6 +423,9 @@ void DspAdjustHighFreq(PSInfoSBR *psi, SBRHeader *sbrHdr, SBRGrid *sbrGrid, SBRF
 /* sbrdsp.c */
 int DspQueueSBR(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, int chBase, int upsampleOnly, short *outptr,
 	int outStride, int mixOut);
+int DspQueueSynthesis(AACDecInfo *aacDecInfo, PSInfoSBR *psi, SBRFreq *sbrFreq, SBRGrid *sbrGrid, int upsampleOnly,
+	int ps, int copyRight, short *outptr, int outStride);
+void ResetDspDelay(AACDecInfo *aacDecInfo, int ch);
 #endif
 
 /* sbrhuff.c */

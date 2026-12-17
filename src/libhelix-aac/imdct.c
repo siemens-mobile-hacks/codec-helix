@@ -633,6 +633,9 @@ int IMDCT(AACDecInfo *aacDecInfo, int ch, int chOut, short *outbuf)
 		/* 1 long block */
 		DCT4(1, psi->coef[ch], psi->gbCurrent[ch]);
 	}
+#ifdef AAC_DSP_SBR
+	PollSBRDsp(aacDecInfo);
+#endif
 
 #ifdef AAC_ENABLE_SBR
 	if (!aacDecInfo->sbrPresent && !aacDecInfo->downmix && aacDecInfo->frameCount > 0) {
